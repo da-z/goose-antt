@@ -580,6 +580,22 @@ fn parse_engine_output(
         var da: u8[>..] = []; format(da, "mass=", token_after(line, "tumor_mass=")); set_s64(diag_a, da);
         return true;
     }
+    if pkg == "fusion_pic" {
+        let gp, ok1 = parse_after(line, "ms (");
+        let er, ok2 = parse_after(line, "B_dE/E=");
+        if !(ok1 && ok2) { return false; }
+        val_a = gp; err_a = er;
+        var da: u8[>..] = []; format(da, "KE=", token_after(line, "KE=")); set_s64(diag_a, da);
+        return true;
+    }
+    if pkg == "phylo_like" {
+        let gn, ok1 = parse_after(line, "ms (");
+        let er, ok2 = parse_after(line, "ref_max_rel=");
+        if !(ok1 && ok2) { return false; }
+        val_a = gn; err_a = er;
+        var da: u8[>..] = []; format(da, "ll=", token_after(line, "ll=")); set_s64(diag_a, da);
+        return true;
+    }
     return false;
 }
 
@@ -679,6 +695,8 @@ fn benchmark_engine(
     else if spec.pkg == "ctdna_call" { unit_a = "M evals/s"; }
     else if spec.pkg == "wfa_align" { unit_a = "K reads/s"; unit_b = "M anchors/s"; }
     else if spec.pkg == "tumor_pde" { unit_a = "G vox-steps/s"; }
+    else if spec.pkg == "fusion_pic" { unit_a = "G p-steps/s"; }
+    else if spec.pkg == "phylo_like" { unit_a = "G node-sites/s"; }
 
     var m1 = MetricResult {
         benchmark: [], unit: [], threads_mt: mt_th,
@@ -709,7 +727,7 @@ fn benchmark_engine(
 // ---------------------------------------------------------------------------
 
 fn cmd_run(only: const u8[:], n_runs: i64, do_record: bool, label: const u8[:], strict: bool) -> i64 {
-    let specs: EngineSpec[11] = [
+    let specs: EngineSpec[13] = [
         EngineSpec { pkg: "dna_align", mt_threads: 16, metric_a: "dna_align:sw64", metric_b: "dna_align:myers64x8" },
         EngineSpec { pkg: "hodgkin_huxley", mt_threads: 16, metric_a: "hodgkin_huxley", metric_b: "" },
         EngineSpec { pkg: "molecular_dynamics", mt_threads: 8, metric_a: "molecular_dynamics", metric_b: "" },
@@ -721,6 +739,8 @@ fn cmd_run(only: const u8[:], n_runs: i64, do_record: bool, label: const u8[:], 
         EngineSpec { pkg: "ctdna_call", mt_threads: 16, metric_a: "ctdna_call", metric_b: "" },
         EngineSpec { pkg: "wfa_align", mt_threads: 16, metric_a: "wfa_align:wfa2", metric_b: "wfa_align:chain" },
         EngineSpec { pkg: "tumor_pde", mt_threads: 16, metric_a: "tumor_pde", metric_b: "" },
+        EngineSpec { pkg: "fusion_pic", mt_threads: 16, metric_a: "fusion_pic", metric_b: "" },
+        EngineSpec { pkg: "phylo_like", mt_threads: 16, metric_a: "phylo_like", metric_b: "" },
     ];
 
     let cc = detect_cc();

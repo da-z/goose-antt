@@ -41,6 +41,8 @@ fn display_name(name: const u8[:]) -> const u8[:] {
     if name == "wfa_align:wfa2" { return "Long-read WFA2 affine-gap"; }
     if name == "wfa_align:chain" { return "Minimap2 anchor chaining"; }
     if name == "tumor_pde" { return "3D tumor reaction-diffusion"; }
+    if name == "fusion_pic" { return "Fusion Boris PIC plasma"; }
+    if name == "phylo_like" { return "Pandemic Felsenstein phylo"; }
     return name;
 }
 
