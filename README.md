@@ -205,6 +205,20 @@ GOOSE_THREADS=16 ./mc_dose --bench
 ./bin/goose-bench plot
 ```
 
+### Upstream SOTA library comparisons (Tier 2)
+
+To distinguish Goose codegen parity (Tier 1 `bench/c_baselines/*.c`) from algorithmic competitiveness against published open-source C/C++ libraries, [`bench/sota/run_sota.sh`](bench/sota/run_sota.sh) clones and builds official upstream libraries natively (`clang -O3 -march=native`) and runs them on the exact same inputs and thread counts:
+
+| Workload | Verified pure Goose (1T / 16T) | Official upstream SOTA library (1T / 16T) | Ratio (16T) | Checksum & algorithm note |
+| --- | ---: | ---: | ---: | --- |
+| Myers edit distance (`1.05M × 64×256`) | **272.9 / 2,847.0 GCUPS** | [Edlib](https://github.com/Martinsos/edlib) (`EDLIB_MODE_NW`): 8.8 / 78.9 GCUPS | **36.1×** | Exact `my_sum = 201989600`; Goose batches 16 pairs across AVX-512 `u64[8]` vs Edlib's single-pair scalar loop |
+| Smith-Waterman (`131K × 256×256`) | **137.0 / 1,205.5 GCUPS** | [Parasail](https://github.com/jeffdaily/parasail) (AVX2 striped `sat`): 12.4 / 135.9 GCUPS | **8.9×** | Goose batches 64 pairs in `u8[64]` (linear gap, `sw_sum = 15055134`); Parasail aligns 1 pair at a time (Gotoh affine gap, `sw_sum = 15020997`) |
+| Affine-gap WFA2 (`32K × 1024 bp`, SNPs + indels) | **276.6 / 2,260.7 K reads/s** | [WFA2-lib](https://github.com/smarco/WFA2-lib) (`-O3 -march=native`): 327.7 / 2,817.9 K reads/s | **0.80×** | Exact `wfa_sum = 2079232` (`X=4, O=6, E=2`); pure Goose reaches 80% of WFA2-lib's hand-tuned AVX C kernel |
+
+```sh
+./bench/sota/run_sota.sh
+```
+
 ## How verification works
 
 For each package with a `goose-antt.json` manifest, `goose-antt verify` runs these steps:
