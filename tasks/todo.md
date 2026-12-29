@@ -1,7 +1,7 @@
 # Goose AnTT roadmap
 
 Repository: `da-z/goose-antt`
-Current status: 18 verified examples, 177 zero-axiom AnTT contracts (`antt-core --kernel proved`), 100% native Goose verifier (`src/`, zero Python), and 13 pure-Goose AVX-512 computational science engines with automated C baselines and SVG charts (`bench/`).
+Current status: 20 verified examples, 193 zero-axiom AnTT contracts (`antt-core --kernel proved`), 100% native Goose verifier (`src/`, zero Python), and 15 pure-Goose AVX-512 computational science engines with automated C baselines and SVG charts (`bench/`).
 
 ## Completed
 
@@ -16,11 +16,11 @@ Current status: 18 verified examples, 177 zero-axiom AnTT contracts (`antt-core 
   - `examples/chunks/` (2 contracts, 0 externs)
   - `examples/zlib/` (10 contracts, 0 externs)
 - [x] **Agent skills (`skills/goose/`, `skills/antt/`)** — Distilled the upstream `aardappel/goose` documentation into `skills/goose/` and brought in the official Apache-2.0 AnTT proof-authoring skill from `anthropics/rattle` into `skills/antt/`.
-- [x] **Benchmark & Pareto-frontier tracker (`bench/`)** — Built `bench/main.goose` and git-tracked `bench/results.csv` to measure 1T/MT medians and accuracy metrics across all thirteen computational science engines and check whether code changes advance (`DOMINATES`/`PARETO`), match (`PARITY`), or regress against the Pareto frontier.
+- [x] **Benchmark & Pareto-frontier tracker (`bench/`)** — Built `bench/main.goose` and git-tracked `bench/results.csv` to measure 1T/MT medians and accuracy metrics across all fifteen computational science engines and check whether code changes advance (`DOMINATES`/`PARETO`), match (`PARITY`), or regress against the Pareto frontier.
 
 ### Pure-Goose AVX-512 computational science engines
 
-All thirteen engines use unmodified upstream Goose (`0` externs, `0` AnTT axioms), `checkfree fn` hot kernels, and `simd for` + `par for` parallelism. Peak benchmarks below are on an AMD Ryzen 7 9800X3D (8 cores / 16 threads, `GOOSE_CC=clang goose build --simd native`).
+All fifteen engines use unmodified upstream Goose (`0` externs, `0` AnTT axioms), `checkfree fn` hot kernels, and `simd for` + `par for` parallelism. Peak benchmarks below are on an AMD Ryzen 7 9800X3D (8 cores / 16 threads, `GOOSE_CC=clang goose build --simd native`).
 
 - [x] **`examples/dna_align/` (13 contracts)** — 64-lane `u8[64]` 7-instruction 8-row-blocked Smith-Waterman with verified `i16[32]` overflow fallback (`953–1,102 GCUPS` 16T) and fused 2-stream `u64[8]` Myers bit-parallel edit distance with MSB sign-bit mask selection (`2,147–2,668 GCUPS` 16T).
 - [x] **`examples/hodgkin_huxley/` (14 contracts)** — Monic shared-denominator Triple-Padé Rush-Larsen Hodgkin-Huxley with 2-pack interleaved Montgomery batch inversion and verified unclamped `[0, 1]` gating (`11.65–13.24 B neuron-steps/s` 16T).
@@ -35,9 +35,10 @@ All thirteen engines use unmodified upstream Goose (`0` externs, `0` AnTT axioms
 - [x] **`examples/tumor_pde/` (8 contracts)** — 128³ coupled 3D Fisher–KPP tumor + oxygen reaction–diffusion PDE (`checkfree` 16-wide AVX-512 7-point stencil, `1.01 G/s` 1T, `6.96 G vox-steps/s` 16T, `0.91x` vs C, exact `mass_err = 0.0000000`).
 - [x] **`examples/fusion_pic/` (8 contracts)** — Clean fusion energy: 2-pack Montgomery-batched relativistic Boris PIC plasma pusher (`0 vsqrtps`, `1 vdivps`/32 particles, `0.94 G/s` 1T, `11.38 G p-steps/s` 16T, `1.55x` vs C, exact `B_dE/E = 0.0000000`).
 - [x] **`examples/phylo_like/` (8 contracts)** — Pandemic phylodynamics: 16-wide AVX-512 4-state Felsenstein phylogenetic tree-pruning likelihood (`2.28 G/s` 1T, `18.67 G node-sites/s` 16T, `1.33x` vs C, exact `ll = -19473202.7`).
+- [x] **`examples/rad_transfer/` (8 contracts)** — Climate modeling: 2-pack Montgomery-batched two-stream atmospheric radiative transfer + Adding-Doubling (`1.81 G/s` 1T, `15.06 G layer-cols/s` 16T, `0.94x` vs C, `ref_max_err = 5e-7`, strict `R_tot + T_tot <= 1`).
+- [x] **`examples/ct_recon/` (8 contracts)** — Low-dose medical CT imaging: `checkfree` 16-voxel × 4-Z-slice × 2-proj Montgomery 3D Cone-Beam CT FDK reconstruction (`0.80 G/s` 1T, `7.40 G vox-proj/s` 16T, `0.95x` vs C, `ref_max_err = 1e-7`).
 
 ## Backlog (Whitepaper-Driven Humanitarian Impact)
 
-- [ ] **Climate modeling (`examples/rad_transfer/`)** — Two-stream atmospheric radiative transfer + Adding-Doubling layer combination (GFDL AM3 / RRTMGP; verified reflectance/transmittance `R + T <= 1` energy conservation and pole-free `1 - R1*R2 > 0`).
-- [ ] **Low-dose medical CT imaging (`examples/ct_recon/`)** — 3D Cone-Beam CT Feldkamp–Davis–Kress (FDK) filtered back-projection (verified perspective denominator `w > 0`, convex bilinear weights, exact detector bounds).
+- [ ] **Non-vacuity spec witnesses in `goose-antt`** — Optional/built-in concrete witness check per contract so `requires-antt` is mechanically proved satisfiable alongside every `ensures-antt` proof.
 - [ ] **Shared `GooseLogic.Proofs` binary32 helper library** — Deduplicate `fl_nat32`/`in_range32`/`f32_add_bound` across example `proofs/Lib.antt` files.

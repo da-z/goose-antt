@@ -43,6 +43,8 @@ fn display_name(name: const u8[:]) -> const u8[:] {
     if name == "tumor_pde" { return "3D tumor reaction-diffusion"; }
     if name == "fusion_pic" { return "Fusion Boris PIC plasma"; }
     if name == "phylo_like" { return "Pandemic Felsenstein phylo"; }
+    if name == "rad_transfer" { return "Climate 2-stream radiation"; }
+    if name == "ct_recon" { return "3D Cone-Beam CT FDK"; }
     return name;
 }
 
