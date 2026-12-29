@@ -1,0 +1,227 @@
+-- Slice, range-fold, tabulate, and `par for` `.chunk(k, n)` semantics for Goose,
+-- matching `gs_chunk` in Goose's `runtime_impl.h` and `std.List` / `native.List`.
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from RattleIntegers.Integer use ltb_ℤ, magnitude, pos, ℤ, ◌+ℤ◌, ◌-ℤ◌
+from native.Bool use ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from native.List use drop, get_or, get_or-append, get_or-append_right, length, length-append, take
+from native.Nat use
+    add-div_right, add-mod_right, add-zero, div-eq_of_lt, min-eq_right,
+    mod-eq_of_lt, mul-div_right, mul-mod_right, zero-add
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, ap₂, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+from GooseLogic.Words use int_to_u64_wrap
+
+-- ---- Slice length, indexing, and sub-slicing
+
+abbrev pub slice_len : {A : Type 0} → List A → ℤ
+slice_len xs = pos (length xs)
+
+abbrev pub slice_get_u : List ℕ → ℤ → ℕ
+slice_get_u xs i = get_or xs (int_to_u64_wrap i) 0
+
+abbrev pub slice_get_i : List ℤ → ℤ → ℤ
+slice_get_i xs i = get_or xs (int_to_u64_wrap i) (pos 0)
+
+abbrev pub slice_get_b : List Bool → ℤ → Bool
+slice_get_b xs i = get_or xs (int_to_u64_wrap i) false
+
+abbrev pub slice_sub : {A : Type 0} → List A → ℤ → ℤ → List A
+slice_sub xs lo hi =
+    let lo_n = int_to_u64_wrap lo in
+    let hi_n = int_to_u64_wrap hi in
+    take (hi_n - lo_n) (drop lo_n xs)
+
+abbrev pub slice_from : {A : Type 0} → List A → ℤ → List A
+slice_from xs lo = drop (int_to_u64_wrap lo) xs
+
+abbrev pub slice_to : {A : Type 0} → List A → ℤ → List A
+slice_to xs hi = take (int_to_u64_wrap hi) xs
+
+-- ---- Integer range fold (`for i in lo..hi` / `for i in lo..=hi`)
+
+unfoldable pub fold_range_go : {S : Type 0} → (S → ℤ → S) → S → ℤ → ℕ → S
+fold_range_go step acc cur zero = acc
+fold_range_go step acc cur (suc rem) = fold_range_go step (step acc cur) (cur +ℤ pos 1) rem
+
+abbrev pub fold_range : {S : Type 0} → (S → ℤ → S) → S → ℤ → ℤ → S
+fold_range step acc lo hi =
+    cond (ltb_ℤ lo hi) (fold_range_go step acc lo (magnitude (hi -ℤ lo))) acc
+
+abbrev pub fold_range_incl : {S : Type 0} → (S → ℤ → S) → S → ℤ → ℤ → S
+fold_range_incl step acc lo hi =
+    cond (ltb_ℤ hi lo) acc (fold_range_go step acc lo (suc (magnitude (hi -ℤ lo))))
+
+unfoldable pub fold_range_u_go : {S : Type 0} → (S → ℕ → S) → S → ℕ → ℕ → S
+fold_range_u_go step acc cur zero = acc
+fold_range_u_go step acc cur (suc rem) = fold_range_u_go step (step acc cur) (suc cur) rem
+
+abbrev pub fold_range_u : {S : Type 0} → (S → ℕ → S) → S → ℕ → ℕ → S
+fold_range_u step acc lo hi = fold_range_u_go step acc lo (hi - lo)
+
+abbrev pub fold_range_u_incl : {S : Type 0} → (S → ℕ → S) → S → ℕ → ℕ → S
+fold_range_u_incl step acc lo hi =
+    cond (ltb hi lo) acc (fold_range_u_go step acc lo (suc (hi - lo)))
+
+-- ---- Tabulation (`[par] for i in 0..n { out[i] = f(i); }`)
+
+unfoldable pub tabulate_go : {A : Type 0} → (ℤ → A) → ℕ → ℕ → List A
+tabulate_go f cur zero = []
+tabulate_go f cur (suc rem) = f (pos cur) ∷ tabulate_go f (suc cur) rem
+
+abbrev pub tabulate : {A : Type 0} → ℕ → (ℤ → A) → List A
+tabulate n f = tabulate_go f 0 n
+
+pub length-tabulate_go : {A : Type 0} → (f : ℤ → A) → (cur n : ℕ) → length (tabulate_go f cur n) ≡ n
+unfolding tabulate_go
+length-tabulate_go f cur zero = refl
+length-tabulate_go f cur (suc n) = ap suc (length-tabulate_go f (suc cur) n)
+
+pub length-tabulate : {A : Type 0} → (n : ℕ) → (f : ℤ → A) → length (tabulate n f) ≡ n
+length-tabulate n f = length-tabulate_go f 0 n
+
+pub get_or-tabulate_go :
+    {A : Type 0} → (f : ℤ → A) → (cur n i : ℕ) → (d : A)
+    → i < n → get_or (tabulate_go f cur n) i d ≡ f (pos (cur + i))
+unfolding tabulate_go
+get_or-tabulate_go f cur zero i d h = absurd omega
+get_or-tabulate_go f cur (suc n) zero d h = ap (λ k. f (pos k)) (sym (add-zero cur))
+get_or-tabulate_go f cur (suc n) (suc i) d h =
+    get_or-tabulate_go f (suc cur) n i d omega
+    ∙ ap (λ k. f (pos k)) omega
+
+pub get_or-tabulate :
+    {A : Type 0} → (n i : ℕ) → (f : ℤ → A) → (d : A)
+    → i < n → get_or (tabulate n f) i d ≡ f (pos i)
+get_or-tabulate n i f d h =
+    get_or-tabulate_go f 0 n i d h ∙ ap (λ k. f (pos k)) (zero-add i)
+
+-- ---- Goose `a.chunk(k, n)` exact bounds (`gs_chunk` in `runtime_impl.h`)
+
+abbrev pub chunk_lo : ℕ → ℕ → ℕ → ℕ
+chunk_lo len k n = let base = len / n in let rem = len % n in k * base + min k rem
+
+abbrev pub chunk_hi : ℕ → ℕ → ℕ → ℕ
+chunk_hi len k n = chunk_lo len k n + len / n + cond (ltb k (len % n)) 1 0
+
+abbrev pub chunk_len : ℕ → ℕ → ℕ → ℕ
+chunk_len len k n = len / n + cond (ltb k (len % n)) 1 0
+
+abbrev pub goose_chunk : {A : Type 0} → List A → ℕ → ℕ → List A
+goose_chunk xs k n =
+    let lo = chunk_lo (length xs) k n in
+    take (chunk_len (length xs) k n) (drop lo xs)
+
+-- ---- `par for y in 0..n { let row = out.chunk(y, n); for j in 0..row.len { row[j] = f(y, j); } }`
+
+unfoldable pub par_chunks_tabulate_go :
+    {A : Type 0} → (len n k rem : ℕ) → (ℤ → ℤ → A) → List A
+par_chunks_tabulate_go len n k zero f = []
+par_chunks_tabulate_go len n k (suc rem) f =
+    tabulate (chunk_len len k n) (f (pos k)) ++ par_chunks_tabulate_go len n (suc k) rem f
+
+abbrev pub par_chunks_tabulate : {A : Type 0} → (len n : ℕ) → (ℤ → ℤ → A) → List A
+par_chunks_tabulate len n f = par_chunks_tabulate_go len n 0 n f
+
+-- Matches Goose `out.resize(len, fill); par for y in 0..rows { let row = out.chunk(y, rows); ... }`:
+-- when `rows <= 0`, `par for` runs zero iterations and `out` remains `len` copies of `fill`.
+abbrev pub par_chunks_tabulate_checked :
+    {A : Type 0} → (len : ℕ) → (rows : ℤ) → A → (ℤ → ℤ → A) → List A
+par_chunks_tabulate_checked len rows fill f =
+    cond (ltb_ℤ (pos 0) rows)
+      (par_chunks_tabulate len (magnitude rows) f)
+      (tabulate len (λ _. fill))
+
+pub par_chunks_tabulate_checked_pos :
+    {A : Type 0} → (len r : ℕ) → (fill : A) → (f : ℤ → ℤ → A)
+    → 0 < r → par_chunks_tabulate_checked len (pos r) fill f ≡ par_chunks_tabulate len r f
+par_chunks_tabulate_checked_pos len r fill f hr =
+    ap (λ b. cond b (par_chunks_tabulate len r f) (tabulate len (λ _. fill)))
+      ((ltb-eq-true_iff 0 (r + 0)).1 (omega only hr))
+
+-- When `len = rows * width` and `0 < rows`, every Goose chunk has exact length `width`
+-- and starts at `k * width`, matching `Rattle.chunks.specs.chunk width k`.
+pub chunk_len_even : (rows width k : ℕ) → 0 < rows → chunk_len (rows * width) k rows ≡ width
+chunk_len_even rows width k hr =
+    let q : rows * width / rows ≡ width = mul-div_right width hr in
+    let r : rows * width % rows ≡ 0 = mul-mod_right rows width in
+    let lt0 : ltb k 0 ≡ false = (ltb-eq-false_iff k 0).1 omega in
+    ap₂ (λ a b. a + cond (ltb k b) 1 0) q r ∙ ap (λ c. width + cond c 1 0) lt0 ∙ add-zero width
+
+pub chunk_lo_even : (rows width k : ℕ) → 0 < rows → chunk_lo (rows * width) k rows ≡ k * width
+chunk_lo_even rows width k hr =
+    let q : rows * width / rows ≡ width = mul-div_right width hr in
+    let r : rows * width % rows ≡ 0 = mul-mod_right rows width in
+    ap₂ (λ a b. k * a + min k b) q r ∙ ap (λ m. k * width + m) (min-eq_right omega) ∙ add-zero (k * width)
+
+pub length-par_chunks_even_go :
+    {A : Type 0} → (rows width k rem : ℕ) → (f : ℤ → ℤ → A)
+    → 0 < rows
+    → length (par_chunks_tabulate_go (rows * width) rows k rem f) ≡ rem * width
+unfolding par_chunks_tabulate_go
+length-par_chunks_even_go rows width k zero f hr = omega
+length-par_chunks_even_go rows width k (suc rem) f hr =
+    length-append (tabulate (chunk_len (rows * width) k rows) (f (pos k)))
+                  (par_chunks_tabulate_go (rows * width) rows (suc k) rem f)
+    ∙ ap₂ ◌+◌ (length-tabulate _ _ ∙ chunk_len_even rows width k hr)
+              (length-par_chunks_even_go rows width (suc k) rem f hr)
+    ∙ omega
+
+pub length-par_chunks_even :
+    {A : Type 0} → (rows width : ℕ) → (f : ℤ → ℤ → A)
+    → 0 < rows
+    → length (par_chunks_tabulate (rows * width) rows f) ≡ rows * width
+length-par_chunks_even rows width f hr = length-par_chunks_even_go rows width 0 rows f hr
+
+pub get_or-par_chunks_even_go :
+    {A : Type 0} → (rows width k rem i : ℕ) → (f : ℤ → ℤ → A) → (d : A)
+    → 0 < rows → 0 < width → i < rem * width
+    → get_or (par_chunks_tabulate_go (rows * width) rows k rem f) i d
+      ≡ f (pos (k + i / width)) (pos (i % width))
+unfolding par_chunks_tabulate_go
+get_or-par_chunks_even_go rows width k zero i f d hr hw hi = absurd omega
+get_or-par_chunks_even_go {A = A} rows width k (suc rem) i f d hr hw hi =
+    go (ltb i (length hd)) refl (λ jlt. get_or-par_chunks_even_go rows width (suc k) rem (i - width) f d hr hw jlt)
+  where
+    hd : List A
+    hd = tabulate (chunk_len (rows * width) k rows) (f (pos k))
+    tl : List A
+    tl = par_chunks_tabulate_go (rows * width) rows (suc k) rem f
+    clen : length hd ≡ width
+    clen = length-tabulate _ _ ∙ chunk_len_even rows width k hr
+    go : (b : Bool) → b ≡ ltb i (length hd)
+        → (i - width < rem * width → get_or tl (i - width) d ≡ f (pos (suc k + (i - width) / width)) (pos ((i - width) % width)))
+        → get_or (hd ++ tl) i d ≡ f (pos (k + i / width)) (pos (i % width))
+    go true e _ =
+        let hlt_hd : i < length hd = (ltb-eq-true_iff i (length hd)).0 (sym e) in
+        let ilt : i < width = subst (λ w. i < w) clen hlt_hd in
+        let ilt_c : i < chunk_len (rows * width) k rows =
+            subst⁻¹ (λ w. i < w) (chunk_len_even rows width k hr) ilt in
+        let q0 : i / width ≡ 0 = div-eq_of_lt ilt in
+        let r0 : i % width ≡ i = mod-eq_of_lt ilt in
+        get_or-append hd tl d i hlt_hd
+        ∙ get_or-tabulate (chunk_len (rows * width) k rows) i (f (pos k)) d ilt_c
+        ∙ ap₂ (λ a b. f (pos a) (pos b)) (omega only q0) (sym r0)
+    go false e ih =
+        let hge_hd : length hd ≤ i = (ltb-eq-false_iff i (length hd)).0 (sym e) in
+        let ige : width ≤ i = subst (λ w. w ≤ i) clen hge_hd in
+        let sub_eq : i - length hd ≡ i - width = ap (λ w. i - w) clen in
+        let j = i - width in
+        let jlt : j < rem * width = omega only (hi, ige) in
+        let eq_i : i ≡ j + width = omega only ige in
+        let q_eq : i / width ≡ j / width + 1 = ap (λ x. x / width) eq_i ∙ add-div_right j hw in
+        let r_eq : i % width ≡ j % width = ap (λ x. x % width) eq_i ∙ add-mod_right j width in
+        get_or-append_right hd tl d i hge_hd
+        ∙ ap (λ idx. get_or tl idx d) sub_eq
+        ∙ ih jlt
+        ∙ ap₂ (λ a b. f (pos a) (pos b)) (omega only q_eq) (sym r_eq)
+
+pub get_or-par_chunks_even :
+    {A : Type 0} → (rows width i : ℕ) → (f : ℤ → ℤ → A) → (d : A)
+    → 0 < rows → 0 < width → i < rows * width
+    → get_or (par_chunks_tabulate (rows * width) rows f) i d
+      ≡ f (pos (i / width)) (pos (i % width))
+get_or-par_chunks_even rows width i f d hr hw hi =
+    get_or-par_chunks_even_go rows width 0 rows i f d hr hw hi
+    ∙ ap (λ a. f (pos a) (pos (i % width))) (zero-add (i / width))

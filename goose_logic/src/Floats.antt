@@ -1,0 +1,498 @@
+-- IEEE 754 binary64/binary32 operations, Goose `double3`/`float3` vectors,
+-- exact `as! uW` float-to-unsigned conversion (`gs_f2iwrap`), and 8-lane / 16-lane
+-- SIMD models for Goose's `simd for l in 8` and `simd for l in 16` loops.
+
+use Prim.Native.Nat as Nat
+from Prim.Native.Nat use ℕ, ◌<◌
+from native.Nat use mod-lt, zero-lt-suc
+pub from RattleFloats.Rounds use real
+pub from RattleFloats.Value use IsFinite
+from RattleFloats.Value use HasVal, fl, root_to_round, val
+from RattleFloats.Proofs.FloatOps use InRange, add_val, mul_add_val, sqrt_val
+pub from RattleIeee.Float use Float, binary32, binary64, down, fin, inf, nan, up
+use RattleIeee.Arithmetic as Ieee
+use RattleIeee.Bits as IeeeBits
+use RattleIeee.Compare as Cmp
+use RattleIeee.Convert as Conv
+use RattleIeee.Float as RFloat
+from RattleIntegers.Integer use pos, ℤ
+from reals.Dedekind.Real use ℝ_field
+from reals.Field.CompleteField use ◌≤◌ as Rle
+from reals.Rational.Rat use 𝟘, ◌*◌, ◌+◌, ◌≤◌
+from std.Bool use Bool, cond, false, true
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+from GooseLogic.Words use two8, two16, two32, two64
+
+-- ---- binary64 operations (matching Goose `f64` and `std.goose`)
+
+abbrev pub f64_add : Float → Float → Float
+f64_add x y = Ieee.add binary64 x y
+
+abbrev pub f64_sub : Float → Float → Float
+f64_sub x y = Ieee.sub binary64 x y
+
+abbrev pub f64_mul : Float → Float → Float
+f64_mul x y = Ieee.mul binary64 x y
+
+abbrev pub f64_div : Float → Float → Float
+f64_div x y = Ieee.div binary64 x y
+
+abbrev pub f64_neg : Float → Float
+f64_neg x = RFloat.neg x
+
+abbrev pub f64_abs : Float → Float
+f64_abs x = RFloat.with_sign false x
+
+abbrev pub f64_sqrt : Float → Float
+f64_sqrt x = Ieee.sqrt binary64 x
+
+abbrev pub f64_fma : Float → Float → Float → Float
+f64_fma x y z = Ieee.mul_add binary64 x y z
+
+abbrev pub f64_eq : Float → Float → Bool
+f64_eq x y = Cmp.eq x y
+
+abbrev pub f64_lt : Float → Float → Bool
+f64_lt x y = Cmp.lt x y
+
+abbrev pub f64_le : Float → Float → Bool
+f64_le x y = Cmp.le x y
+
+-- Goose `std.min` is `if b < a { b } else { a }`, `std.max` is `if a < b { b } else { a }`.
+abbrev pub f64_min : Float → Float → Float
+f64_min a b = cond (Cmp.lt b a) b a
+
+abbrev pub f64_max : Float → Float → Float
+f64_max a b = cond (Cmp.lt a b) b a
+
+abbrev pub f64_of_nat : ℕ → Float
+f64_of_nat n = Conv.of_int binary64 (pos n)
+
+abbrev pub f64_of_int : ℤ → Float
+f64_of_int n = Conv.of_int binary64 n
+
+-- Exact IEEE 754 bit-pattern reinterpretations (`binary::bits_of_f32` / `f32_of_bits`).
+abbrev pub bits_of_f32 : Float → ℕ
+bits_of_f32 x = IeeeBits.to_bits binary32 x
+
+abbrev pub f32_of_bits : ℕ → Float
+f32_of_bits b = IeeeBits.of_bits binary32 b
+
+abbrev pub bits_of_f64 : Float → ℕ
+bits_of_f64 x = IeeeBits.to_bits binary64 x
+
+abbrev pub f64_of_bits : ℕ → Float
+f64_of_bits b = IeeeBits.of_bits binary64 b
+
+-- Goose `x as! uW` compiles to `(uintW_t)gs_f2iwrap(x)`:
+-- non-finite -> 0; finite positive -> trunc(x) % 2^W;
+-- finite negative -> (2^W - (trunc(|x|) % 2^W)) % 2^W.
+abbrev pub float_to_u_mod : ℕ → Float → ℕ
+float_to_u_mod modulus (nan _ _ _) = 0
+float_to_u_mod modulus (inf _) = 0
+float_to_u_mod modulus (fin false m e) =
+    Nat.◌%◌ (Nat.◌/◌ (Nat.◌*◌ m (up e)) (down e)) modulus
+float_to_u_mod modulus (fin true m e) =
+    Nat.◌%◌ (Nat.◌-◌ modulus (Nat.◌%◌ (Nat.◌/◌ (Nat.◌*◌ m (up e)) (down e)) modulus)) modulus
+
+abbrev pub f64_to_u8_wrap : Float → ℕ
+f64_to_u8_wrap x = float_to_u_mod two8 x
+
+abbrev pub f64_to_u16_wrap : Float → ℕ
+f64_to_u16_wrap x = float_to_u_mod two16 x
+
+abbrev pub f64_to_u32_wrap : Float → ℕ
+f64_to_u32_wrap x = float_to_u_mod two32 x
+
+abbrev pub f64_to_u64_wrap : Float → ℕ
+f64_to_u64_wrap x = float_to_u_mod two64 x
+
+pub f64_to_u8_wrap_lt : (x : Float) → f64_to_u8_wrap x < 256
+f64_to_u8_wrap_lt (nan _ _ _) = omega
+f64_to_u8_wrap_lt (inf _) = omega
+f64_to_u8_wrap_lt (fin false m e) =
+    mod-lt (Nat.◌/◌ (Nat.◌*◌ m (up e)) (down e)) {m = 256} (zero-lt-suc 255)
+f64_to_u8_wrap_lt (fin true m e) =
+    mod-lt (Nat.◌-◌ 256 (Nat.◌%◌ (Nat.◌/◌ (Nat.◌*◌ m (up e)) (down e)) 256)) {m = 256} (zero-lt-suc 255)
+
+-- ---- binary32 operations (matching Goose `f32` and `std.goose`)
+
+abbrev pub f32_add : Float → Float → Float
+f32_add x y = Ieee.add binary32 x y
+
+abbrev pub f32_sub : Float → Float → Float
+f32_sub x y = Ieee.sub binary32 x y
+
+abbrev pub f32_mul : Float → Float → Float
+f32_mul x y = Ieee.mul binary32 x y
+
+abbrev pub f32_div : Float → Float → Float
+f32_div x y = Ieee.div binary32 x y
+
+abbrev pub f32_neg : Float → Float
+f32_neg x = RFloat.neg x
+
+abbrev pub f32_abs : Float → Float
+f32_abs x = RFloat.with_sign false x
+
+abbrev pub f32_sqrt : Float → Float
+f32_sqrt x = Ieee.sqrt binary32 x
+
+abbrev pub f32_fma : Float → Float → Float → Float
+f32_fma x y z = Ieee.mul_add binary32 x y z
+
+abbrev pub f32_eq : Float → Float → Bool
+f32_eq x y = Cmp.eq x y
+
+abbrev pub f32_lt : Float → Float → Bool
+f32_lt x y = Cmp.lt x y
+
+abbrev pub f32_le : Float → Float → Bool
+f32_le x y = Cmp.le x y
+
+abbrev pub f32_min : Float → Float → Float
+f32_min a b = cond (Cmp.lt b a) b a
+
+abbrev pub f32_max : Float → Float → Float
+f32_max a b = cond (Cmp.lt a b) b a
+
+abbrev pub f32_of_nat : ℕ → Float
+f32_of_nat n = Conv.of_int binary32 (pos n)
+
+abbrev pub f32_of_int : ℤ → Float
+f32_of_int n = Conv.of_int binary32 n
+
+abbrev pub f32_to_u8_wrap : Float → ℕ
+f32_to_u8_wrap x = float_to_u_mod two8 x
+
+abbrev pub f32_to_u16_wrap : Float → ℕ
+f32_to_u16_wrap x = float_to_u_mod two16 x
+
+abbrev pub f32_to_u32_wrap : Float → ℕ
+f32_to_u32_wrap x = float_to_u_mod two32 x
+
+abbrev pub f32_to_u64_wrap : Float → ℕ
+f32_to_u64_wrap x = float_to_u_mod two64 x
+
+abbrev pub f32_to_f64 : Float → Float
+f32_to_f64 x = Conv.rounded binary64 x
+
+abbrev pub f64_to_f32 : Float → Float
+f64_to_f32 x = Conv.rounded binary32 x
+
+-- ---- Goose stdlib `vec` structs (`double3`, `float3`)
+
+pub record Double3 : Type 0 where
+  pub x : Float
+  pub y : Float
+  pub z : Float
+
+pub record Float3 : Type 0 where
+  pub x : Float
+  pub y : Float
+  pub z : Float
+
+abbrev pub double3_add : Double3 → Double3 → Double3
+double3_add a b = record {
+  x = f64_add a.x b.x; y = f64_add a.y b.y; z = f64_add a.z b.z
+}
+
+abbrev pub double3_sub : Double3 → Double3 → Double3
+double3_sub a b = record {
+  x = f64_sub a.x b.x; y = f64_sub a.y b.y; z = f64_sub a.z b.z
+}
+
+abbrev pub double3_mul : Double3 → Double3 → Double3
+double3_mul a b = record {
+  x = f64_mul a.x b.x; y = f64_mul a.y b.y; z = f64_mul a.z b.z
+}
+
+abbrev pub double3_scale : Double3 → Float → Double3
+double3_scale a s = record {
+  x = f64_mul a.x s; y = f64_mul a.y s; z = f64_mul a.z s
+}
+
+abbrev pub double3_dot : Double3 → Double3 → Float
+double3_dot a b =
+  f64_add (f64_add (f64_mul a.x b.x) (f64_mul a.y b.y)) (f64_mul a.z b.z)
+
+abbrev pub float3_add : Float3 → Float3 → Float3
+float3_add a b = record {
+  x = f32_add a.x b.x; y = f32_add a.y b.y; z = f32_add a.z b.z
+}
+
+abbrev pub float3_sub : Float3 → Float3 → Float3
+float3_sub a b = record {
+  x = f32_sub a.x b.x; y = f32_sub a.y b.y; z = f32_sub a.z b.z
+}
+
+abbrev pub float3_mul : Float3 → Float3 → Float3
+float3_mul a b = record {
+  x = f32_mul a.x b.x; y = f32_mul a.y b.y; z = f32_mul a.z b.z
+}
+
+abbrev pub float3_scale : Float3 → Float → Float3
+float3_scale a s = record {
+  x = f32_mul a.x s; y = f32_mul a.y s; z = f32_mul a.z s
+}
+
+abbrev pub float3_dot : Float3 → Float3 → Float
+float3_dot a b =
+  f32_add (f32_add (f32_mul a.x b.x) (f32_mul a.y b.y)) (f32_mul a.z b.z)
+
+-- ---- 8-lane SIMD model (`f32[8]` / `simd for l in 8`)
+
+pub record F32x8 : Type 0 where
+  pub l0 : Float
+  pub l1 : Float
+  pub l2 : Float
+  pub l3 : Float
+  pub l4 : Float
+  pub l5 : Float
+  pub l6 : Float
+  pub l7 : Float
+
+pub record Mask8 : Type 0 where
+  pub m0 : Bool
+  pub m1 : Bool
+  pub m2 : Bool
+  pub m3 : Bool
+  pub m4 : Bool
+  pub m5 : Bool
+  pub m6 : Bool
+  pub m7 : Bool
+
+abbrev pub f32x8_splat : Float → F32x8
+f32x8_splat x = record {
+  l0 = x; l1 = x; l2 = x; l3 = x; l4 = x; l5 = x; l6 = x; l7 = x
+}
+
+abbrev pub f32x8_add : F32x8 → F32x8 → F32x8
+f32x8_add a b = record {
+  l0 = f32_add a.l0 b.l0; l1 = f32_add a.l1 b.l1;
+  l2 = f32_add a.l2 b.l2; l3 = f32_add a.l3 b.l3;
+  l4 = f32_add a.l4 b.l4; l5 = f32_add a.l5 b.l5;
+  l6 = f32_add a.l6 b.l6; l7 = f32_add a.l7 b.l7
+}
+
+abbrev pub f32x8_min : F32x8 → F32x8 → F32x8
+f32x8_min a b = record {
+  l0 = f32_min a.l0 b.l0; l1 = f32_min a.l1 b.l1;
+  l2 = f32_min a.l2 b.l2; l3 = f32_min a.l3 b.l3;
+  l4 = f32_min a.l4 b.l4; l5 = f32_min a.l5 b.l5;
+  l6 = f32_min a.l6 b.l6; l7 = f32_min a.l7 b.l7
+}
+
+abbrev pub f32x8_max : F32x8 → F32x8 → F32x8
+f32x8_max a b = record {
+  l0 = f32_max a.l0 b.l0; l1 = f32_max a.l1 b.l1;
+  l2 = f32_max a.l2 b.l2; l3 = f32_max a.l3 b.l3;
+  l4 = f32_max a.l4 b.l4; l5 = f32_max a.l5 b.l5;
+  l6 = f32_max a.l6 b.l6; l7 = f32_max a.l7 b.l7
+}
+
+abbrev pub IsFiniteF32x8 : F32x8 → Type 0
+IsFiniteF32x8 v =
+  IsFinite v.l0 × IsFinite v.l1 × IsFinite v.l2 × IsFinite v.l3 ×
+  IsFinite v.l4 × IsFinite v.l5 × IsFinite v.l6 × IsFinite v.l7
+
+-- ---- 16-lane SIMD model (`f32[16]` / `simd for l in 16`)
+
+pub record F32x16 : Type 0 where
+  pub l0 : Float
+  pub l1 : Float
+  pub l2 : Float
+  pub l3 : Float
+  pub l4 : Float
+  pub l5 : Float
+  pub l6 : Float
+  pub l7 : Float
+  pub l8 : Float
+  pub l9 : Float
+  pub l10 : Float
+  pub l11 : Float
+  pub l12 : Float
+  pub l13 : Float
+  pub l14 : Float
+  pub l15 : Float
+
+pub record Mask16 : Type 0 where
+  pub m0 : Bool
+  pub m1 : Bool
+  pub m2 : Bool
+  pub m3 : Bool
+  pub m4 : Bool
+  pub m5 : Bool
+  pub m6 : Bool
+  pub m7 : Bool
+  pub m8 : Bool
+  pub m9 : Bool
+  pub m10 : Bool
+  pub m11 : Bool
+  pub m12 : Bool
+  pub m13 : Bool
+  pub m14 : Bool
+  pub m15 : Bool
+
+abbrev pub f32x16_splat : Float → F32x16
+f32x16_splat x = record {
+  l0 = x; l1 = x; l2 = x; l3 = x; l4 = x; l5 = x; l6 = x; l7 = x;
+  l8 = x; l9 = x; l10 = x; l11 = x; l12 = x; l13 = x; l14 = x; l15 = x
+}
+
+abbrev pub f32x16_add : F32x16 → F32x16 → F32x16
+f32x16_add a b = record {
+  l0 = f32_add a.l0 b.l0; l1 = f32_add a.l1 b.l1;
+  l2 = f32_add a.l2 b.l2; l3 = f32_add a.l3 b.l3;
+  l4 = f32_add a.l4 b.l4; l5 = f32_add a.l5 b.l5;
+  l6 = f32_add a.l6 b.l6; l7 = f32_add a.l7 b.l7;
+  l8 = f32_add a.l8 b.l8; l9 = f32_add a.l9 b.l9;
+  l10 = f32_add a.l10 b.l10; l11 = f32_add a.l11 b.l11;
+  l12 = f32_add a.l12 b.l12; l13 = f32_add a.l13 b.l13;
+  l14 = f32_add a.l14 b.l14; l15 = f32_add a.l15 b.l15
+}
+
+abbrev pub f32x16_sub : F32x16 → F32x16 → F32x16
+f32x16_sub a b = record {
+  l0 = f32_sub a.l0 b.l0; l1 = f32_sub a.l1 b.l1;
+  l2 = f32_sub a.l2 b.l2; l3 = f32_sub a.l3 b.l3;
+  l4 = f32_sub a.l4 b.l4; l5 = f32_sub a.l5 b.l5;
+  l6 = f32_sub a.l6 b.l6; l7 = f32_sub a.l7 b.l7;
+  l8 = f32_sub a.l8 b.l8; l9 = f32_sub a.l9 b.l9;
+  l10 = f32_sub a.l10 b.l10; l11 = f32_sub a.l11 b.l11;
+  l12 = f32_sub a.l12 b.l12; l13 = f32_sub a.l13 b.l13;
+  l14 = f32_sub a.l14 b.l14; l15 = f32_sub a.l15 b.l15
+}
+
+abbrev pub f32x16_mul : F32x16 → F32x16 → F32x16
+f32x16_mul a b = record {
+  l0 = f32_mul a.l0 b.l0; l1 = f32_mul a.l1 b.l1;
+  l2 = f32_mul a.l2 b.l2; l3 = f32_mul a.l3 b.l3;
+  l4 = f32_mul a.l4 b.l4; l5 = f32_mul a.l5 b.l5;
+  l6 = f32_mul a.l6 b.l6; l7 = f32_mul a.l7 b.l7;
+  l8 = f32_mul a.l8 b.l8; l9 = f32_mul a.l9 b.l9;
+  l10 = f32_mul a.l10 b.l10; l11 = f32_mul a.l11 b.l11;
+  l12 = f32_mul a.l12 b.l12; l13 = f32_mul a.l13 b.l13;
+  l14 = f32_mul a.l14 b.l14; l15 = f32_mul a.l15 b.l15
+}
+
+abbrev pub f32x16_div : F32x16 → F32x16 → F32x16
+f32x16_div a b = record {
+  l0 = f32_div a.l0 b.l0; l1 = f32_div a.l1 b.l1;
+  l2 = f32_div a.l2 b.l2; l3 = f32_div a.l3 b.l3;
+  l4 = f32_div a.l4 b.l4; l5 = f32_div a.l5 b.l5;
+  l6 = f32_div a.l6 b.l6; l7 = f32_div a.l7 b.l7;
+  l8 = f32_div a.l8 b.l8; l9 = f32_div a.l9 b.l9;
+  l10 = f32_div a.l10 b.l10; l11 = f32_div a.l11 b.l11;
+  l12 = f32_div a.l12 b.l12; l13 = f32_div a.l13 b.l13;
+  l14 = f32_div a.l14 b.l14; l15 = f32_div a.l15 b.l15
+}
+
+abbrev pub f32x16_min : F32x16 → F32x16 → F32x16
+f32x16_min a b = record {
+  l0 = f32_min a.l0 b.l0; l1 = f32_min a.l1 b.l1;
+  l2 = f32_min a.l2 b.l2; l3 = f32_min a.l3 b.l3;
+  l4 = f32_min a.l4 b.l4; l5 = f32_min a.l5 b.l5;
+  l6 = f32_min a.l6 b.l6; l7 = f32_min a.l7 b.l7;
+  l8 = f32_min a.l8 b.l8; l9 = f32_min a.l9 b.l9;
+  l10 = f32_min a.l10 b.l10; l11 = f32_min a.l11 b.l11;
+  l12 = f32_min a.l12 b.l12; l13 = f32_min a.l13 b.l13;
+  l14 = f32_min a.l14 b.l14; l15 = f32_min a.l15 b.l15
+}
+
+abbrev pub f32x16_max : F32x16 → F32x16 → F32x16
+f32x16_max a b = record {
+  l0 = f32_max a.l0 b.l0; l1 = f32_max a.l1 b.l1;
+  l2 = f32_max a.l2 b.l2; l3 = f32_max a.l3 b.l3;
+  l4 = f32_max a.l4 b.l4; l5 = f32_max a.l5 b.l5;
+  l6 = f32_max a.l6 b.l6; l7 = f32_max a.l7 b.l7;
+  l8 = f32_max a.l8 b.l8; l9 = f32_max a.l9 b.l9;
+  l10 = f32_max a.l10 b.l10; l11 = f32_max a.l11 b.l11;
+  l12 = f32_max a.l12 b.l12; l13 = f32_max a.l13 b.l13;
+  l14 = f32_max a.l14 b.l14; l15 = f32_max a.l15 b.l15
+}
+
+abbrev pub f32x16_lt : F32x16 → F32x16 → Mask16
+f32x16_lt a b = record {
+  m0 = f32_lt a.l0 b.l0; m1 = f32_lt a.l1 b.l1;
+  m2 = f32_lt a.l2 b.l2; m3 = f32_lt a.l3 b.l3;
+  m4 = f32_lt a.l4 b.l4; m5 = f32_lt a.l5 b.l5;
+  m6 = f32_lt a.l6 b.l6; m7 = f32_lt a.l7 b.l7;
+  m8 = f32_lt a.l8 b.l8; m9 = f32_lt a.l9 b.l9;
+  m10 = f32_lt a.l10 b.l10; m11 = f32_lt a.l11 b.l11;
+  m12 = f32_lt a.l12 b.l12; m13 = f32_lt a.l13 b.l13;
+  m14 = f32_lt a.l14 b.l14; m15 = f32_lt a.l15 b.l15
+}
+
+abbrev pub f32x16_select : Mask16 → F32x16 → F32x16 → F32x16
+f32x16_select m a b = record {
+  l0 = cond m.m0 a.l0 b.l0; l1 = cond m.m1 a.l1 b.l1;
+  l2 = cond m.m2 a.l2 b.l2; l3 = cond m.m3 a.l3 b.l3;
+  l4 = cond m.m4 a.l4 b.l4; l5 = cond m.m5 a.l5 b.l5;
+  l6 = cond m.m6 a.l6 b.l6; l7 = cond m.m7 a.l7 b.l7;
+  l8 = cond m.m8 a.l8 b.l8; l9 = cond m.m9 a.l9 b.l9;
+  l10 = cond m.m10 a.l10 b.l10; l11 = cond m.m11 a.l11 b.l11;
+  l12 = cond m.m12 a.l12 b.l12; l13 = cond m.m13 a.l13 b.l13;
+  l14 = cond m.m14 a.l14 b.l14; l15 = cond m.m15 a.l15 b.l15
+}
+
+-- ---- Predicates for 16-wide SIMD contracts
+
+abbrev pub IsMinF32 : Float → Float → Float → Type 0
+IsMinF32 a b out =
+  IsFinite a → IsFinite b →
+  (Rle (real out) (real a)) × (Rle (real out) (real b)) × ((out ≡ a) ⊎ (out ≡ b))
+
+abbrev pub IsFiniteF32x16 : F32x16 → Type 0
+IsFiniteF32x16 v =
+  IsFinite v.l0 × IsFinite v.l1 × IsFinite v.l2 × IsFinite v.l3 ×
+  IsFinite v.l4 × IsFinite v.l5 × IsFinite v.l6 × IsFinite v.l7 ×
+  IsFinite v.l8 × IsFinite v.l9 × IsFinite v.l10 × IsFinite v.l11 ×
+  IsFinite v.l12 × IsFinite v.l13 × IsFinite v.l14 × IsFinite v.l15
+
+pub record F64x8 : Type 0 where
+  pub l0 : Float
+  pub l1 : Float
+  pub l2 : Float
+  pub l3 : Float
+  pub l4 : Float
+  pub l5 : Float
+  pub l6 : Float
+  pub l7 : Float
+
+abbrev pub f64x8_splat : Float → F64x8
+f64x8_splat x = record {
+  l0 = x; l1 = x; l2 = x; l3 = x;
+  l4 = x; l5 = x; l6 = x; l7 = x
+}
+
+abbrev pub IsFiniteF64x8 : F64x8 → Type 0
+IsFiniteF64x8 v =
+  IsFinite v.l0 × IsFinite v.l1 × IsFinite v.l2 × IsFinite v.l3 ×
+  IsFinite v.l4 × IsFinite v.l5 × IsFinite v.l6 × IsFinite v.l7
+
+-- ---- Connections to RattleFloats.Proofs.FloatOps
+
+pub f64_add_val :
+    (x y : Float)
+    → IsFinite x → IsFinite y
+    → InRange binary64 (val x + val y)
+    → HasVal (f64_add x y) (fl binary64 (val x + val y))
+f64_add_val x y x_fin y_fin range =
+    add_val binary64 x y x_fin y_fin range
+
+pub f64_sqrt_val :
+    (x : Float) → IsFinite x → 𝟘 ≤ val x
+    → InRange binary64 (root_to_round (val x))
+    → HasVal (f64_sqrt x) (fl binary64 (root_to_round (val x)))
+f64_sqrt_val x x_fin nonneg range =
+    sqrt_val binary64 x x_fin nonneg range
+
+pub f32_fma_val :
+    (x y z : Float)
+    → IsFinite x → IsFinite y → IsFinite z
+    → InRange binary32 (val x * val y + val z)
+    → HasVal (f32_fma x y z) (fl binary32 (val x * val y + val z))
+f32_fma_val x y z x_fin y_fin z_fin range =
+    mul_add_val binary32 x y z x_fin y_fin z_fin range

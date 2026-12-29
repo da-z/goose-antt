@@ -1,0 +1,302 @@
+-- Integer SIMD lane records for Goose `simd for` loops
+-- (`u8[16]`, `u8[64]`, `i16[16]`, `i16[32]`, `u32[16]`, `i32[16]`, `u64[8]`),
+-- with zero float dependency.
+
+from Prim.Native.Nat use ℕ
+from RattleIntegers.Integer use ℤ
+from GooseLogic.Words use InI16, InI32, InU8, InU32, InU64
+
+pub record U8x16 : Type 0 where
+  pub l0 : ℕ
+  pub l1 : ℕ
+  pub l2 : ℕ
+  pub l3 : ℕ
+  pub l4 : ℕ
+  pub l5 : ℕ
+  pub l6 : ℕ
+  pub l7 : ℕ
+  pub l8 : ℕ
+  pub l9 : ℕ
+  pub l10 : ℕ
+  pub l11 : ℕ
+  pub l12 : ℕ
+  pub l13 : ℕ
+  pub l14 : ℕ
+  pub l15 : ℕ
+
+pub record I16x16 : Type 0 where
+  pub l0 : ℤ
+  pub l1 : ℤ
+  pub l2 : ℤ
+  pub l3 : ℤ
+  pub l4 : ℤ
+  pub l5 : ℤ
+  pub l6 : ℤ
+  pub l7 : ℤ
+  pub l8 : ℤ
+  pub l9 : ℤ
+  pub l10 : ℤ
+  pub l11 : ℤ
+  pub l12 : ℤ
+  pub l13 : ℤ
+  pub l14 : ℤ
+  pub l15 : ℤ
+
+pub record U32x16 : Type 0 where
+  pub l0 : ℕ
+  pub l1 : ℕ
+  pub l2 : ℕ
+  pub l3 : ℕ
+  pub l4 : ℕ
+  pub l5 : ℕ
+  pub l6 : ℕ
+  pub l7 : ℕ
+  pub l8 : ℕ
+  pub l9 : ℕ
+  pub l10 : ℕ
+  pub l11 : ℕ
+  pub l12 : ℕ
+  pub l13 : ℕ
+  pub l14 : ℕ
+  pub l15 : ℕ
+
+pub record I32x16 : Type 0 where
+  pub l0 : ℤ
+  pub l1 : ℤ
+  pub l2 : ℤ
+  pub l3 : ℤ
+  pub l4 : ℤ
+  pub l5 : ℤ
+  pub l6 : ℤ
+  pub l7 : ℤ
+  pub l8 : ℤ
+  pub l9 : ℤ
+  pub l10 : ℤ
+  pub l11 : ℤ
+  pub l12 : ℤ
+  pub l13 : ℤ
+  pub l14 : ℤ
+  pub l15 : ℤ
+
+abbrev pub u8x16_splat : ℕ → U8x16
+u8x16_splat x = record {
+  l0 = x; l1 = x; l2 = x; l3 = x;
+  l4 = x; l5 = x; l6 = x; l7 = x;
+  l8 = x; l9 = x; l10 = x; l11 = x;
+  l12 = x; l13 = x; l14 = x; l15 = x
+}
+
+abbrev pub i16x16_splat : ℤ → I16x16
+i16x16_splat x = record {
+  l0 = x; l1 = x; l2 = x; l3 = x;
+  l4 = x; l5 = x; l6 = x; l7 = x;
+  l8 = x; l9 = x; l10 = x; l11 = x;
+  l12 = x; l13 = x; l14 = x; l15 = x
+}
+
+abbrev pub u32x16_splat : ℕ → U32x16
+u32x16_splat x = record {
+  l0 = x; l1 = x; l2 = x; l3 = x;
+  l4 = x; l5 = x; l6 = x; l7 = x;
+  l8 = x; l9 = x; l10 = x; l11 = x;
+  l12 = x; l13 = x; l14 = x; l15 = x
+}
+
+abbrev pub i32x16_splat : ℤ → I32x16
+i32x16_splat x = record {
+  l0 = x; l1 = x; l2 = x; l3 = x;
+  l4 = x; l5 = x; l6 = x; l7 = x;
+  l8 = x; l9 = x; l10 = x; l11 = x;
+  l12 = x; l13 = x; l14 = x; l15 = x
+}
+
+abbrev pub InU8x16 : U8x16 → Type 0
+InU8x16 v =
+  InU8 v.l0 × InU8 v.l1 × InU8 v.l2 × InU8 v.l3 ×
+  InU8 v.l4 × InU8 v.l5 × InU8 v.l6 × InU8 v.l7 ×
+  InU8 v.l8 × InU8 v.l9 × InU8 v.l10 × InU8 v.l11 ×
+  InU8 v.l12 × InU8 v.l13 × InU8 v.l14 × InU8 v.l15
+
+abbrev pub InI16x16 : I16x16 → Type 0
+InI16x16 v =
+  InI16 v.l0 × InI16 v.l1 × InI16 v.l2 × InI16 v.l3 ×
+  InI16 v.l4 × InI16 v.l5 × InI16 v.l6 × InI16 v.l7 ×
+  InI16 v.l8 × InI16 v.l9 × InI16 v.l10 × InI16 v.l11 ×
+  InI16 v.l12 × InI16 v.l13 × InI16 v.l14 × InI16 v.l15
+
+abbrev pub InU32x16 : U32x16 → Type 0
+InU32x16 v =
+  InU32 v.l0 × InU32 v.l1 × InU32 v.l2 × InU32 v.l3 ×
+  InU32 v.l4 × InU32 v.l5 × InU32 v.l6 × InU32 v.l7 ×
+  InU32 v.l8 × InU32 v.l9 × InU32 v.l10 × InU32 v.l11 ×
+  InU32 v.l12 × InU32 v.l13 × InU32 v.l14 × InU32 v.l15
+
+abbrev pub InI32x16 : I32x16 → Type 0
+InI32x16 v =
+  InI32 v.l0 × InI32 v.l1 × InI32 v.l2 × InI32 v.l3 ×
+  InI32 v.l4 × InI32 v.l5 × InI32 v.l6 × InI32 v.l7 ×
+  InI32 v.l8 × InI32 v.l9 × InI32 v.l10 × InI32 v.l11 ×
+  InI32 v.l12 × InI32 v.l13 × InI32 v.l14 × InI32 v.l15
+
+pub record U64x8 : Type 0 where
+  pub l0 : ℕ
+  pub l1 : ℕ
+  pub l2 : ℕ
+  pub l3 : ℕ
+  pub l4 : ℕ
+  pub l5 : ℕ
+  pub l6 : ℕ
+  pub l7 : ℕ
+
+abbrev pub u64x8_splat : ℕ → U64x8
+u64x8_splat x = record {
+  l0 = x; l1 = x; l2 = x; l3 = x;
+  l4 = x; l5 = x; l6 = x; l7 = x
+}
+
+abbrev pub InU64x8 : U64x8 → Type 0
+InU64x8 v =
+  InU64 v.l0 × InU64 v.l1 × InU64 v.l2 × InU64 v.l3 ×
+  InU64 v.l4 × InU64 v.l5 × InU64 v.l6 × InU64 v.l7
+
+pub record I16x32 : Type 0 where
+  pub l0 : ℤ
+  pub l1 : ℤ
+  pub l2 : ℤ
+  pub l3 : ℤ
+  pub l4 : ℤ
+  pub l5 : ℤ
+  pub l6 : ℤ
+  pub l7 : ℤ
+  pub l8 : ℤ
+  pub l9 : ℤ
+  pub l10 : ℤ
+  pub l11 : ℤ
+  pub l12 : ℤ
+  pub l13 : ℤ
+  pub l14 : ℤ
+  pub l15 : ℤ
+  pub l16 : ℤ
+  pub l17 : ℤ
+  pub l18 : ℤ
+  pub l19 : ℤ
+  pub l20 : ℤ
+  pub l21 : ℤ
+  pub l22 : ℤ
+  pub l23 : ℤ
+  pub l24 : ℤ
+  pub l25 : ℤ
+  pub l26 : ℤ
+  pub l27 : ℤ
+  pub l28 : ℤ
+  pub l29 : ℤ
+  pub l30 : ℤ
+  pub l31 : ℤ
+
+abbrev pub i16x32_splat : ℤ → I16x32
+i16x32_splat x = record {
+  l0 = x; l1 = x; l2 = x; l3 = x; l4 = x; l5 = x; l6 = x; l7 = x;
+  l8 = x; l9 = x; l10 = x; l11 = x; l12 = x; l13 = x; l14 = x; l15 = x;
+  l16 = x; l17 = x; l18 = x; l19 = x; l20 = x; l21 = x; l22 = x; l23 = x;
+  l24 = x; l25 = x; l26 = x; l27 = x; l28 = x; l29 = x; l30 = x; l31 = x
+}
+
+abbrev pub InI16x32 : I16x32 → Type 0
+InI16x32 v =
+  InI16 v.l0 × InI16 v.l1 × InI16 v.l2 × InI16 v.l3 ×
+  InI16 v.l4 × InI16 v.l5 × InI16 v.l6 × InI16 v.l7 ×
+  InI16 v.l8 × InI16 v.l9 × InI16 v.l10 × InI16 v.l11 ×
+  InI16 v.l12 × InI16 v.l13 × InI16 v.l14 × InI16 v.l15 ×
+  InI16 v.l16 × InI16 v.l17 × InI16 v.l18 × InI16 v.l19 ×
+  InI16 v.l20 × InI16 v.l21 × InI16 v.l22 × InI16 v.l23 ×
+  InI16 v.l24 × InI16 v.l25 × InI16 v.l26 × InI16 v.l27 ×
+  InI16 v.l28 × InI16 v.l29 × InI16 v.l30 × InI16 v.l31
+
+pub record U8x64 : Type 0 where
+  pub l0 : ℕ
+  pub l1 : ℕ
+  pub l2 : ℕ
+  pub l3 : ℕ
+  pub l4 : ℕ
+  pub l5 : ℕ
+  pub l6 : ℕ
+  pub l7 : ℕ
+  pub l8 : ℕ
+  pub l9 : ℕ
+  pub l10 : ℕ
+  pub l11 : ℕ
+  pub l12 : ℕ
+  pub l13 : ℕ
+  pub l14 : ℕ
+  pub l15 : ℕ
+  pub l16 : ℕ
+  pub l17 : ℕ
+  pub l18 : ℕ
+  pub l19 : ℕ
+  pub l20 : ℕ
+  pub l21 : ℕ
+  pub l22 : ℕ
+  pub l23 : ℕ
+  pub l24 : ℕ
+  pub l25 : ℕ
+  pub l26 : ℕ
+  pub l27 : ℕ
+  pub l28 : ℕ
+  pub l29 : ℕ
+  pub l30 : ℕ
+  pub l31 : ℕ
+  pub l32 : ℕ
+  pub l33 : ℕ
+  pub l34 : ℕ
+  pub l35 : ℕ
+  pub l36 : ℕ
+  pub l37 : ℕ
+  pub l38 : ℕ
+  pub l39 : ℕ
+  pub l40 : ℕ
+  pub l41 : ℕ
+  pub l42 : ℕ
+  pub l43 : ℕ
+  pub l44 : ℕ
+  pub l45 : ℕ
+  pub l46 : ℕ
+  pub l47 : ℕ
+  pub l48 : ℕ
+  pub l49 : ℕ
+  pub l50 : ℕ
+  pub l51 : ℕ
+  pub l52 : ℕ
+  pub l53 : ℕ
+  pub l54 : ℕ
+  pub l55 : ℕ
+  pub l56 : ℕ
+  pub l57 : ℕ
+  pub l58 : ℕ
+  pub l59 : ℕ
+  pub l60 : ℕ
+  pub l61 : ℕ
+  pub l62 : ℕ
+  pub l63 : ℕ
+
+abbrev pub u8x64_splat : ℕ → U8x64
+u8x64_splat x = record {
+  l0 = x; l1 = x; l2 = x; l3 = x; l4 = x; l5 = x; l6 = x; l7 = x;
+  l8 = x; l9 = x; l10 = x; l11 = x; l12 = x; l13 = x; l14 = x; l15 = x;
+  l16 = x; l17 = x; l18 = x; l19 = x; l20 = x; l21 = x; l22 = x; l23 = x;
+  l24 = x; l25 = x; l26 = x; l27 = x; l28 = x; l29 = x; l30 = x; l31 = x;
+  l32 = x; l33 = x; l34 = x; l35 = x; l36 = x; l37 = x; l38 = x; l39 = x;
+  l40 = x; l41 = x; l42 = x; l43 = x; l44 = x; l45 = x; l46 = x; l47 = x;
+  l48 = x; l49 = x; l50 = x; l51 = x; l52 = x; l53 = x; l54 = x; l55 = x;
+  l56 = x; l57 = x; l58 = x; l59 = x; l60 = x; l61 = x; l62 = x; l63 = x
+}
+
+abbrev pub InU8x64 : U8x64 → Type 0
+InU8x64 v =
+  InU8 v.l0 × InU8 v.l1 × InU8 v.l2 × InU8 v.l3 × InU8 v.l4 × InU8 v.l5 × InU8 v.l6 × InU8 v.l7 ×
+  InU8 v.l8 × InU8 v.l9 × InU8 v.l10 × InU8 v.l11 × InU8 v.l12 × InU8 v.l13 × InU8 v.l14 × InU8 v.l15 ×
+  InU8 v.l16 × InU8 v.l17 × InU8 v.l18 × InU8 v.l19 × InU8 v.l20 × InU8 v.l21 × InU8 v.l22 × InU8 v.l23 ×
+  InU8 v.l24 × InU8 v.l25 × InU8 v.l26 × InU8 v.l27 × InU8 v.l28 × InU8 v.l29 × InU8 v.l30 × InU8 v.l31 ×
+  InU8 v.l32 × InU8 v.l33 × InU8 v.l34 × InU8 v.l35 × InU8 v.l36 × InU8 v.l37 × InU8 v.l38 × InU8 v.l39 ×
+  InU8 v.l40 × InU8 v.l41 × InU8 v.l42 × InU8 v.l43 × InU8 v.l44 × InU8 v.l45 × InU8 v.l46 × InU8 v.l47 ×
+  InU8 v.l48 × InU8 v.l49 × InU8 v.l50 × InU8 v.l51 × InU8 v.l52 × InU8 v.l53 × InU8 v.l54 × InU8 v.l55 ×
+  InU8 v.l56 × InU8 v.l57 × InU8 v.l58 × InU8 v.l59 × InU8 v.l60 × InU8 v.l61 × InU8 v.l62 × InU8 v.l63

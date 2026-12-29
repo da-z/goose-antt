@@ -1,0 +1,441 @@
+-- Fixed-width machine integer ranges, exact two's-complement wrapping, and
+-- Euclidean modulo for Goose's primitive integer types.
+
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleIntegers.Integer use
+    ℤ, difference, ltb_ℤ, magnitude, neg_ℤ, negative, negsuc, pos,
+    ◌+ℤ◌, ◌-ℤ◌, ◌*ℤ◌, ◌≤ℤ◌, ◌<ℤ◌
+from native.Bool use eqb, leb-eq-false_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from native.Nat use mod-eq_of_lt, mod-lt, zero-lt-suc
+from std.Bool use Bool, cond, false, true
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Powers of two for each machine width.
+abbrev pub two7 : ℕ
+two7 = 128
+
+abbrev pub two8 : ℕ
+two8 = 256
+
+abbrev pub two15 : ℕ
+two15 = 32768
+
+abbrev pub two16 : ℕ
+two16 = 65536
+
+abbrev pub two31 : ℕ
+two31 = 2147483648
+
+abbrev pub two32 : ℕ
+two32 = 4294967296
+
+abbrev pub two63 : ℕ
+two63 = 9223372036854775808
+
+abbrev pub two64 : ℕ
+two64 = 18446744073709551616
+
+-- Unsigned word ranges.
+abbrev pub InU8 : ℕ → Type 0
+InU8 n = n < two8
+
+abbrev pub InU16 : ℕ → Type 0
+InU16 n = n < two16
+
+abbrev pub InU32 : ℕ → Type 0
+InU32 n = n < two32
+
+abbrev pub InU64 : ℕ → Type 0
+InU64 n = n < two64
+
+-- Signed word ranges, as mathematical integers in RattleIntegers.ℤ.
+abbrev pub InI8 : ℤ → Type 0
+InI8 z = (negative two7 ≤ℤ z) × (z <ℤ pos two7)
+
+abbrev pub InI16 : ℤ → Type 0
+InI16 z = (negative two15 ≤ℤ z) × (z <ℤ pos two15)
+
+abbrev pub InI32 : ℤ → Type 0
+InI32 z = (negative two31 ≤ℤ z) × (z <ℤ pos two31)
+
+abbrev pub InI64 : ℤ → Type 0
+InI64 z = (negative two63 ≤ℤ z) × (z <ℤ pos two63)
+
+-- Wrapping reductions modulo 2^W (Goose unsigned arithmetic & `as!` casts).
+abbrev pub wrap_u8 : ℕ → ℕ
+wrap_u8 n = n % two8
+
+abbrev pub wrap_u16 : ℕ → ℕ
+wrap_u16 n = n % two16
+
+abbrev pub wrap_u32 : ℕ → ℕ
+wrap_u32 n = n % two32
+
+abbrev pub wrap_u64 : ℕ → ℕ
+wrap_u64 n = n % two64
+
+abbrev pub add_u8_wrap : ℕ → ℕ → ℕ
+add_u8_wrap a b = (a + b) % two8
+
+abbrev pub sub_u8_wrap : ℕ → ℕ → ℕ
+sub_u8_wrap a b = (a + (two8 - b % two8)) % two8
+
+abbrev pub mul_u8_wrap : ℕ → ℕ → ℕ
+mul_u8_wrap a b = (a * b) % two8
+
+abbrev pub add_u16_wrap : ℕ → ℕ → ℕ
+add_u16_wrap a b = (a + b) % two16
+
+abbrev pub sub_u16_wrap : ℕ → ℕ → ℕ
+sub_u16_wrap a b = (a + (two16 - b % two16)) % two16
+
+abbrev pub mul_u16_wrap : ℕ → ℕ → ℕ
+mul_u16_wrap a b = (a * b) % two16
+
+abbrev pub add_u32_wrap : ℕ → ℕ → ℕ
+add_u32_wrap a b = (a + b) % two32
+
+abbrev pub sub_u32_wrap : ℕ → ℕ → ℕ
+sub_u32_wrap a b = (a + (two32 - b % two32)) % two32
+
+abbrev pub mul_u32_wrap : ℕ → ℕ → ℕ
+mul_u32_wrap a b = (a * b) % two32
+
+abbrev pub add_u64_wrap : ℕ → ℕ → ℕ
+add_u64_wrap a b = (a + b) % two64
+
+abbrev pub sub_u64_wrap : ℕ → ℕ → ℕ
+sub_u64_wrap a b = (a + (two64 - b % two64)) % two64
+
+abbrev pub mul_u64_wrap : ℕ → ℕ → ℕ
+mul_u64_wrap a b = (a * b) % two64
+
+-- Two's-complement reduction from ℤ to unsigned [0, modulus).
+abbrev pub int_to_u_mod : ℕ → ℤ → ℕ
+int_to_u_mod modulus (pos n) = n % modulus
+int_to_u_mod modulus (negsuc n) = (modulus - (suc n % modulus)) % modulus
+
+abbrev pub int_to_u8_wrap : ℤ → ℕ
+int_to_u8_wrap z = int_to_u_mod two8 z
+
+abbrev pub int_to_u16_wrap : ℤ → ℕ
+int_to_u16_wrap z = int_to_u_mod two16 z
+
+abbrev pub int_to_u32_wrap : ℤ → ℕ
+int_to_u32_wrap z = int_to_u_mod two32 z
+
+abbrev pub int_to_u64_wrap : ℤ → ℕ
+int_to_u64_wrap z = int_to_u_mod two64 z
+
+-- Two's-complement signed reduction into [-half, half).
+abbrev pub wrap_signed : ℕ → ℕ → ℤ → ℤ
+wrap_signed half modulus z =
+    let u = int_to_u_mod modulus z in
+    cond (ltb u half) (pos u) (difference u modulus)
+
+abbrev pub wrap_i8 : ℤ → ℤ
+wrap_i8 z = wrap_signed two7 two8 z
+
+abbrev pub wrap_i16 : ℤ → ℤ
+wrap_i16 z = wrap_signed two15 two16 z
+
+abbrev pub wrap_i32 : ℤ → ℤ
+wrap_i32 z = wrap_signed two31 two32 z
+
+abbrev pub wrap_i64 : ℤ → ℤ
+wrap_i64 z = wrap_signed two63 two64 z
+
+abbrev pub add_i8_wrap : ℤ → ℤ → ℤ
+add_i8_wrap a b = wrap_i8 (a +ℤ b)
+
+abbrev pub sub_i8_wrap : ℤ → ℤ → ℤ
+sub_i8_wrap a b = wrap_i8 (a -ℤ b)
+
+abbrev pub mul_i8_wrap : ℤ → ℤ → ℤ
+mul_i8_wrap a b = wrap_i8 (a *ℤ b)
+
+abbrev pub neg_i8_wrap : ℤ → ℤ
+neg_i8_wrap a = wrap_i8 (neg_ℤ a)
+
+abbrev pub add_i16_wrap : ℤ → ℤ → ℤ
+add_i16_wrap a b = wrap_i16 (a +ℤ b)
+
+abbrev pub sub_i16_wrap : ℤ → ℤ → ℤ
+sub_i16_wrap a b = wrap_i16 (a -ℤ b)
+
+abbrev pub mul_i16_wrap : ℤ → ℤ → ℤ
+mul_i16_wrap a b = wrap_i16 (a *ℤ b)
+
+abbrev pub neg_i16_wrap : ℤ → ℤ
+neg_i16_wrap a = wrap_i16 (neg_ℤ a)
+
+abbrev pub add_i32_wrap : ℤ → ℤ → ℤ
+add_i32_wrap a b = wrap_i32 (a +ℤ b)
+
+abbrev pub sub_i32_wrap : ℤ → ℤ → ℤ
+sub_i32_wrap a b = wrap_i32 (a -ℤ b)
+
+abbrev pub mul_i32_wrap : ℤ → ℤ → ℤ
+mul_i32_wrap a b = wrap_i32 (a *ℤ b)
+
+abbrev pub neg_i32_wrap : ℤ → ℤ
+neg_i32_wrap a = wrap_i32 (neg_ℤ a)
+
+abbrev pub add_i64_wrap : ℤ → ℤ → ℤ
+add_i64_wrap a b = wrap_i64 (a +ℤ b)
+
+abbrev pub sub_i64_wrap : ℤ → ℤ → ℤ
+sub_i64_wrap a b = wrap_i64 (a -ℤ b)
+
+abbrev pub mul_i64_wrap : ℤ → ℤ → ℤ
+mul_i64_wrap a b = wrap_i64 (a *ℤ b)
+
+abbrev pub neg_i64_wrap : ℤ → ℤ
+neg_i64_wrap a = wrap_i64 (neg_ℤ a)
+
+-- Goose Euclidean signed modulo (`GS_MODS` in `runtime.h`):
+-- always yields a non-negative remainder in `[0, |b|)` when `b ≠ 0`.
+abbrev pub int_mod_euclid : ℤ → ℤ → ℤ
+int_mod_euclid (pos m) b = pos (m % magnitude b)
+int_mod_euclid (negsuc m) b =
+    let mb = magnitude b in
+    let r = suc m % mb in
+    cond (eqb r 0) (pos 0) (pos (mb - r))
+
+-- Goose `std.min` / `std.max` on unsigned and signed integers:
+--   min(a, b) = if b < a { b } else { a }
+--   max(a, b) = if a < b { b } else { a }
+abbrev pub nat_min : ℕ → ℕ → ℕ
+nat_min a b = cond (ltb b a) b a
+
+abbrev pub nat_max : ℕ → ℕ → ℕ
+nat_max a b = cond (ltb a b) b a
+
+abbrev pub int_min : ℤ → ℤ → ℤ
+int_min a b = cond (ltb_ℤ b a) b a
+
+abbrev pub int_max : ℤ → ℤ → ℤ
+int_max a b = cond (ltb_ℤ a b) b a
+
+abbrev pub int_abs : ℤ → ℤ
+int_abs z = cond (ltb_ℤ z (pos 0)) (neg_ℤ z) z
+
+-- Width-aware bitwise operations matching Goose (`ast.h` / `codegen_values.h`):
+-- operands reduce modulo 2^W and shift counts mask modulo W.
+abbrev pub band_u_mod : ℕ → ℕ → ℕ → ℕ
+band_u_mod m a b = bit_and (a % m) (b % m)
+
+abbrev pub bor_u_mod : ℕ → ℕ → ℕ → ℕ
+bor_u_mod m a b = bit_or (a % m) (b % m)
+
+abbrev pub bxor_u_mod : ℕ → ℕ → ℕ → ℕ
+bxor_u_mod m a b = bit_xor (a % m) (b % m)
+
+abbrev pub bnot_u_mod : ℕ → ℕ → ℕ
+bnot_u_mod m a = (m - 1) - (a % m)
+
+abbrev pub shl_u_mod : ℕ → ℕ → ℕ → ℕ → ℕ
+shl_u_mod m w a k = ((a % m) * (2 ^ (k % w))) % m
+
+abbrev pub shr_u_mod : ℕ → ℕ → ℕ → ℕ → ℕ
+shr_u_mod m w a k = (a % m) / (2 ^ (k % w))
+
+abbrev pub band_u8 : ℕ → ℕ → ℕ
+band_u8 = band_u_mod two8
+abbrev pub bor_u8 : ℕ → ℕ → ℕ
+bor_u8 = bor_u_mod two8
+abbrev pub bxor_u8 : ℕ → ℕ → ℕ
+bxor_u8 = bxor_u_mod two8
+abbrev pub bnot_u8 : ℕ → ℕ
+bnot_u8 = bnot_u_mod two8
+abbrev pub shl_u8 : ℕ → ℕ → ℕ
+shl_u8 = shl_u_mod two8 8
+abbrev pub shr_u8 : ℕ → ℕ → ℕ
+shr_u8 = shr_u_mod two8 8
+
+abbrev pub band_u16 : ℕ → ℕ → ℕ
+band_u16 = band_u_mod two16
+abbrev pub bor_u16 : ℕ → ℕ → ℕ
+bor_u16 = bor_u_mod two16
+abbrev pub bxor_u16 : ℕ → ℕ → ℕ
+bxor_u16 = bxor_u_mod two16
+abbrev pub bnot_u16 : ℕ → ℕ
+bnot_u16 = bnot_u_mod two16
+abbrev pub shl_u16 : ℕ → ℕ → ℕ
+shl_u16 = shl_u_mod two16 16
+abbrev pub shr_u16 : ℕ → ℕ → ℕ
+shr_u16 = shr_u_mod two16 16
+
+abbrev pub band_u32 : ℕ → ℕ → ℕ
+band_u32 = band_u_mod two32
+abbrev pub bor_u32 : ℕ → ℕ → ℕ
+bor_u32 = bor_u_mod two32
+abbrev pub bxor_u32 : ℕ → ℕ → ℕ
+bxor_u32 = bxor_u_mod two32
+abbrev pub bnot_u32 : ℕ → ℕ
+bnot_u32 = bnot_u_mod two32
+abbrev pub shl_u32 : ℕ → ℕ → ℕ
+shl_u32 = shl_u_mod two32 32
+abbrev pub shr_u32 : ℕ → ℕ → ℕ
+shr_u32 = shr_u_mod two32 32
+
+abbrev pub band_u64 : ℕ → ℕ → ℕ
+band_u64 = band_u_mod two64
+abbrev pub bor_u64 : ℕ → ℕ → ℕ
+bor_u64 = bor_u_mod two64
+abbrev pub bxor_u64 : ℕ → ℕ → ℕ
+bxor_u64 = bxor_u_mod two64
+abbrev pub bnot_u64 : ℕ → ℕ
+bnot_u64 = bnot_u_mod two64
+abbrev pub shl_u64 : ℕ → ℕ → ℕ
+shl_u64 = shl_u_mod two64 64
+abbrev pub shr_u64 : ℕ → ℕ → ℕ
+shr_u64 = shr_u_mod two64 64
+
+-- Two's-complement signed bitwise and shift operations.
+abbrev pub band_i_mod : ℕ → ℕ → ℤ → ℤ → ℤ
+band_i_mod half m a b = wrap_signed half m (pos (bit_and (int_to_u_mod m a) (int_to_u_mod m b)))
+
+abbrev pub bor_i_mod : ℕ → ℕ → ℤ → ℤ → ℤ
+bor_i_mod half m a b = wrap_signed half m (pos (bit_or (int_to_u_mod m a) (int_to_u_mod m b)))
+
+abbrev pub bxor_i_mod : ℕ → ℕ → ℤ → ℤ → ℤ
+bxor_i_mod half m a b = wrap_signed half m (pos (bit_xor (int_to_u_mod m a) (int_to_u_mod m b)))
+
+abbrev pub bnot_i_mod : ℕ → ℕ → ℤ → ℤ
+bnot_i_mod half m a = wrap_signed half m (pos ((m - 1) - int_to_u_mod m a))
+
+abbrev pub shl_i_mod : ℕ → ℕ → ℕ → ℤ → ℕ → ℤ
+shl_i_mod half m w a k = wrap_signed half m (pos (((int_to_u_mod m a) * (2 ^ (k % w))) % m))
+
+abbrev pub int_ashr : ℤ → ℕ → ℤ
+int_ashr (pos n) k = pos (n / (2 ^ k))
+int_ashr (negsuc n) k = negsuc (n / (2 ^ k))
+
+abbrev pub shr_i_mod : ℕ → ℕ → ℕ → ℤ → ℕ → ℤ
+shr_i_mod half m w a k = int_ashr (wrap_signed half m a) (k % w)
+
+abbrev pub band_i8 : ℤ → ℤ → ℤ
+band_i8 = band_i_mod two7 two8
+abbrev pub bor_i8 : ℤ → ℤ → ℤ
+bor_i8 = bor_i_mod two7 two8
+abbrev pub bxor_i8 : ℤ → ℤ → ℤ
+bxor_i8 = bxor_i_mod two7 two8
+abbrev pub bnot_i8 : ℤ → ℤ
+bnot_i8 = bnot_i_mod two7 two8
+abbrev pub shl_i8 : ℤ → ℕ → ℤ
+shl_i8 = shl_i_mod two7 two8 8
+abbrev pub shr_i8 : ℤ → ℕ → ℤ
+shr_i8 = shr_i_mod two7 two8 8
+
+abbrev pub band_i16 : ℤ → ℤ → ℤ
+band_i16 = band_i_mod two15 two16
+abbrev pub bor_i16 : ℤ → ℤ → ℤ
+bor_i16 = bor_i_mod two15 two16
+abbrev pub bxor_i16 : ℤ → ℤ → ℤ
+bxor_i16 = bxor_i_mod two15 two16
+abbrev pub bnot_i16 : ℤ → ℤ
+bnot_i16 = bnot_i_mod two15 two16
+abbrev pub shl_i16 : ℤ → ℕ → ℤ
+shl_i16 = shl_i_mod two15 two16 16
+abbrev pub shr_i16 : ℤ → ℕ → ℤ
+shr_i16 = shr_i_mod two15 two16 16
+
+abbrev pub band_i32 : ℤ → ℤ → ℤ
+band_i32 = band_i_mod two31 two32
+abbrev pub bor_i32 : ℤ → ℤ → ℤ
+bor_i32 = bor_i_mod two31 two32
+abbrev pub bxor_i32 : ℤ → ℤ → ℤ
+bxor_i32 = bxor_i_mod two31 two32
+abbrev pub bnot_i32 : ℤ → ℤ
+bnot_i32 = bnot_i_mod two31 two32
+abbrev pub shl_i32 : ℤ → ℕ → ℤ
+shl_i32 = shl_i_mod two31 two32 32
+abbrev pub shr_i32 : ℤ → ℕ → ℤ
+shr_i32 = shr_i_mod two31 two32 32
+
+abbrev pub band_i64 : ℤ → ℤ → ℤ
+band_i64 = band_i_mod two63 two64
+abbrev pub bor_i64 : ℤ → ℤ → ℤ
+bor_i64 = bor_i_mod two63 two64
+abbrev pub bxor_i64 : ℤ → ℤ → ℤ
+bxor_i64 = bxor_i_mod two63 two64
+abbrev pub bnot_i64 : ℤ → ℤ
+bnot_i64 = bnot_i_mod two63 two64
+abbrev pub shl_i64 : ℤ → ℕ → ℤ
+shl_i64 = shl_i_mod two63 two64 64
+abbrev pub shr_i64 : ℤ → ℕ → ℤ
+shr_i64 = shr_i_mod two63 two64 64
+
+-- Every wrapped unsigned value lies in its machine range.
+pub wrap_u8_in_range : (n : ℕ) → InU8 (wrap_u8 n)
+wrap_u8_in_range n = mod-lt n {m = two8} (zero-lt-suc 255)
+
+pub wrap_u16_in_range : (n : ℕ) → InU16 (wrap_u16 n)
+wrap_u16_in_range n = mod-lt n {m = two16} (zero-lt-suc 65535)
+
+pub wrap_u32_in_range : (n : ℕ) → InU32 (wrap_u32 n)
+wrap_u32_in_range n = mod-lt n {m = two32} (zero-lt-suc 4294967295)
+
+pub wrap_u64_in_range : (n : ℕ) → InU64 (wrap_u64 n)
+wrap_u64_in_range n = mod-lt n {m = two64} (zero-lt-suc 18446744073709551615)
+
+pub wrap_u64_id : (a : ℕ) → a < two64 → wrap_u64 a ≡ a
+wrap_u64_id a h = mod-eq_of_lt h
+
+pub int_to_u_mod_lt : (m : ℕ) (z : ℤ) → 0 < m → int_to_u_mod m z < m
+int_to_u_mod_lt m (pos n) h = mod-lt n {m = m} h
+int_to_u_mod_lt m (negsuc n) h = mod-lt (m - (suc n % m)) {m = m} h
+
+pub wrap_i16_bounds : (z : ℤ) → (negsuc 32767 ≤ℤ wrap_i16 z) × (wrap_i16 z ≤ℤ pos 32767)
+wrap_i16_bounds z = go (ltb u two15) refl
+  where
+    u : ℕ
+    u = int_to_u_mod two16 z
+    ult : u < two16
+    ult = int_to_u_mod_lt two16 z (zero-lt-suc 65535)
+    go : (b : Bool) → b ≡ ltb u two15 →
+        (negsuc 32767 ≤ℤ cond b (pos u) (difference u two16))
+        × (cond b (pos u) (difference u two16) ≤ℤ pos 32767)
+    go true e =
+        let h : u < two15 = (ltb-eq-true_iff u two15).0 (sym e) in
+        (record { by_parts = omega }, record { by_parts = omega only h })
+    go false e =
+        let h : two15 ≤ u = (ltb-eq-false_iff u two15).0 (sym e) in
+        let d : difference u two16 ≡ negsuc (two16 - suc u) =
+            rw ((leb-eq-false_iff two16 u).1 (omega only ult)) refl in
+        rw d (record { by_parts = omega only (ult, h) }, record { by_parts = omega only (ult, h) })
+
+-- Wrapping any signed integer already in `[-half, half)` is the identity.
+pub wrap_signed_id :
+    (half modulus : ℕ) → (z : ℤ)
+    → modulus ≡ 2 * half → (negative half ≤ℤ z) → (z <ℤ pos half)
+    → wrap_signed half modulus z ≡ z
+wrap_signed_id half modulus (pos n) hm hlo hhi =
+    let hn : n < half = omega only hhi.by_parts in
+    let u_eq : n % modulus ≡ n = mod-eq_of_lt (omega only (hn, hm)) in
+    let b_eq : ltb n half ≡ true = (ltb-eq-true_iff n half).1 hn in
+    ap (λ u. cond (ltb u half) (pos u) (difference u modulus)) u_eq
+    ∙ ap (λ b. cond b (pos n) (difference n modulus)) b_eq
+wrap_signed_id zero modulus (negsuc n) hm hlo hhi =
+    absurd (omega only hlo.by_parts)
+wrap_signed_id (suc h) modulus (negsuc n) hm hlo hhi =
+    let hn : suc n ≤ suc h = omega only hlo.by_parts in
+    let hmod_n : suc n % modulus ≡ suc n = mod-eq_of_lt (omega only (hn, hm)) in
+    let u_eq : (modulus - (suc n % modulus)) % modulus ≡ modulus - suc n =
+        ap (λ x. (modulus - x) % modulus) hmod_n ∙ mod-eq_of_lt (omega only (hn, hm)) in
+    let b_eq : ltb (modulus - suc n) (suc h) ≡ false = (ltb-eq-false_iff (modulus - suc n) (suc h)).1 (omega only (hn, hm)) in
+    let d_eq : difference (modulus - suc n) modulus ≡ negsuc n =
+        rw ((leb-eq-false_iff modulus (modulus - suc n)).1 (omega only (hn, hm))) (ap negsuc (omega only (hn, hm))) in
+    ap (λ u. cond (ltb u (suc h)) (pos u) (difference u modulus)) u_eq
+    ∙ ap (λ b. cond b (pos (modulus - suc n)) (difference (modulus - suc n) modulus)) b_eq
+    ∙ d_eq
+
+pub wrap_i16_id : (z : ℤ) → InI16 z → wrap_i16 z ≡ z
+wrap_i16_id z (hlo, hhi) = wrap_signed_id two15 two16 z refl hlo hhi
+
+pub wrap_i32_id : (z : ℤ) → InI32 z → wrap_i32 z ≡ z
+wrap_i32_id z (hlo, hhi) = wrap_signed_id two31 two32 z refl hlo hhi
+
+pub wrap_i64_id : (z : ℤ) → InI64 z → wrap_i64 z ≡ z
+wrap_i64_id z (hlo, hhi) = wrap_signed_id two63 two64 z refl hlo hhi

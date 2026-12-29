@@ -1,0 +1,237 @@
+# Goose AnTT
+
+Goose AnTT is a general-purpose formal verification backend and FFI boundary auditor for the [Goose](https://aardappel.github.io/goose/) programming language, powered by AnTT (`antt` and the proved kernel `antt-core`). Any pure Goose module—covering integer and bit-level logic, exact IEEE 754 `f32`/`f64` arithmetic, slices and folds, `simd for` SIMD kernels, and `par for` chunked loops—can declare contracts in a `goose-antt.json` manifest and prove them against AnTT specifications with zero axioms and zero holes.
+
+For each package, the `goose-antt` CLI typechecks every source file with `goose check`, cross-checks declared functions with `goose doc`, enforces an explicit `allow-ffi` boundary on `extern` declarations, lowers checked Goose code into AnTT types, executable models, proof obligations, and a seal, and rechecks the full proof closure in `antt-core --kernel proved`.
+
+The repository includes twelve example packages demonstrating `goose-antt` across computational science, systems programming, and graphics (129 contracts, zero axioms, zero holes):
+
+- Seven pure Goose computational science engines with zero `extern` declarations and full-width AVX-512 SIMD kernels (`u8[64]`, `i16[32]`, `f32[16]`, `f64[8]`, and `u64[8]`): `examples/dna_align/` (13 contracts), `examples/hodgkin_huxley/` (14 contracts), `examples/molecular_dynamics/` (16 contracts), `examples/pair_hmm/` (10 contracts), `examples/quantum_chem/` (10 contracts), `examples/pme_electrostatics/` (8 contracts), and `examples/mc_dose/` (8 contracts).
+- Five packages verified against unmodified specifications from [`anthropics/rattle`](https://github.com/anthropics/rattle): `examples/rounding/` (13 contracts, 0 externs), `examples/chunks/` (2 contracts, 0 externs), `examples/zlib/` (10 contracts, 0 externs), `examples/ray_tracer_pure/` (12 contracts, 0 externs), and `examples/ray_tracer/` (13 contracts, 27 audited externs).
+
+## Computational science benchmarks
+
+Measured on an AMD Ryzen 7 9800X3D (8 physical Zen 5 cores, 16 threads) built with `GOOSE_CC=clang goose build --simd native` (using `-O2`, strict IEEE 754 arithmetic with explicit `math::mul_add` FMA in uncontracted driver polynomials, and `checkfree fn` static zero-bounds-check enforcement on hot kernels), alongside hand-written `clang -O3 -march=native -ffp-contract=fast -pthread` AVX-512 C baselines on the same workloads with identical checksums and physics outputs. All seven engines are pure Goose using `simd for l in 8`, `16`, `32`, or `64` and `par for` with zero `extern` FFI calls.
+
+![Verified Pure Goose vs Hand-Written AVX-512 C](bench/charts/throughput_vs_c.svg)
+
+![Multi-Core Speedup in Pure Goose](bench/charts/scaling_1t_vs_mt.svg)
+
+| Example | Workload | Verified pure Goose | Hand-written AVX-512 C (`-O3`, FMA) | Verified properties (zero axioms) |
+| --- | --- | ---: | ---: | --- |
+| `examples/dna_align/` (`sw64`) | 131,072 read pairs, 256×256 Smith-Waterman (`u8[64]` + `i16[32]` fallback) | 953 to 1,102 GCUPS (16 threads; 136.7 GCUPS on 1 thread) | 837 to 985 GCUPS (16 threads) | 64-lane `u8` (7-insn cell, 8-row blocking) and 32-lane `i16` SIMD-to-scalar DP equivalence, overflow-free `u8` condition and `i16` fallback soundness, `par for` `revcomp` involution |
+| `examples/dna_align/` (`myers64x8`) | 1,048,576 alignments, 64×256 Myers bit-parallel (`u64[8]`, 2-stream) | 2,147 to 2,668 GCUPS (16 threads; 273.5 GCUPS on 1 thread) | 2,163 to 2,173 GCUPS (16 threads, `vpternlogq`) | Myers (1999) Theorem 1 across all 8×64 lanes (`myers_advance8` fused single-loop), MSB sign-bit DNA mask selection (`myers_eq_select8`), `pv & mv == 0` invariance, exact row-63 score update |
+| `examples/hodgkin_huxley/` | 65,536 neurons × 2,000 steps (`dt = 0.025 ms`, Triple-Padé Rush-Larsen HH) | 11.65 to 13.24 B neuron-steps/s (16 threads; 1.83 B/s on 1 thread) | 6.69 to 8.02 B neuron-steps/s (16 threads) | Singularity-free `vtrap_patch` positivity, 3-way and 4-way Montgomery batch inversion (`hh_batch_inv3`, `hh_batch_inv4`), rational and fused unclamped `[0, 1]` gating (`gate_step_rat`, `gate_step_fused`, `gate_step_fused16`), `[-77, +50] mV` voltage envelope (`hh_v_inf_ext`) |
+| `examples/molecular_dynamics/` | 32,000 Argon atoms × 100 steps (LAMMPS `in.lj` scale, 4×16 slab N3L clusters, NVE) | 112.0 to 137.9 M atom-steps/s (8 threads; 18.3 M/s on 1 thread) | 90.9 M/s IEEE FMA, 93.7 to 95.6 M/s `vrsqrt14ps` FMA (8 to 16 threads; 19.8 to 20.9 M/s on 1 thread) | Exact IEEE 754 Newton's 3rd law (`F(-dr) == -F(dr)`) for double-division, single-division, and zero-sqrt bit-cast `rsqrt` LJ kernels (`lj_pair_force`, `lj_pair_force_fast`, `lj_pair_force_div_rsqrt`), cutoff continuity at `r = 2.5`, exact periodic slab and cyclic N3L tournament antisymmetry (`slab_half_keep`, `cyclic_half_keep`), antisymmetric PBC, Velocity-Verlet time-reversibility over `ℝ` |
+| `examples/pair_hmm/` | 262,144 GATK read-haplotype pairs (`128 × 160`, 2-row blocked `f32[16]` + `f64` fallback) | 103.7 to 117.0 GCUPS (16 threads; 16.7 to 17.0 GCUPS on 1 thread) | 109.6 to 111.6 GCUPS (16 threads; 17.6 GCUPS on 1 thread) | One-step `f32` (`[0, 2^122]`) and `f64` (`[0, 2^502]`) 3-state DP cell finiteness and non-negativity, `f32` underflow-trigger soundness (`phmm_needs_f64` at `2^-93`), match and mismatch prior bounds, all-lane `f32[16]` and `f64[8]` bounds with `l0` and last-lane scalar DP equivalence |
+| `examples/quantum_chem/` (`boys`) | 33,554,432 ERI shell quartets, Boys `F_0..F_4` (`f32[16]`, 0 libm calls) | 12.35 to 16.52 B pts/s (16 threads; 2.31 B pts/s on 1 thread) | 14.78 to 16.44 B pts/s (16 threads; 2.60 B pts/s on 1 thread) | Pole-free `[6/6]` Padé `boys_f4_pade` finiteness on `[0, 20]`, downward recursion (`boys_downward_step`, `boys_downward16`) and asymptotic branch (`boys_asymp_f0`, `boys_asymp_step`) non-negativity and bounds |
+| `examples/quantum_chem/` (`pbe`) | 33,554,432 Becke 3D quadrature points, DFT PBE XC (`f32[16]`, 0 libm calls) | 5.48 to 7.26 B pts/s (16 threads; 672.3 M pts/s on 1 thread) | 4.65 to 4.77 B pts/s (16 threads; 620.6 M pts/s on 1 thread) | Vacuum low-density guard (`pbe_rho_guard >= 2^-40`), Lieb-Oxford exchange bound (`1 <= pbe_fx(s^2) <= 1.805`, covering `binary32(1.804)`), derivative monotonicity (`0 <= pbe_dfx_ds2 <= 1/4`), negative exchange energy (`pbe_x_energy <= 0`), all-lane `pbe_x_step16` bounds with `l0` and `l15` scalar equivalence |
+| `examples/pme_electrostatics/` | 33,554,432 biomolecular charged PME + LJ pairs (`f32[16]`, 0 `vsqrtps`, 0.5 `vdivps`/16 pairs) | 11.94 to 12.28 G pairs/s (16 threads; 2.22 G pairs/s on 1 thread) | 13.25 to 14.75 G pairs/s (16 threads; 2.17 G pairs/s on 1 thread) | Pole-free A&S 7.1.26 `pme_as_t` (`[0, 1]`), `pme_erfcx_poly` and `pme_damping` bounds, `pme_elec_coeff` and `pme_lj_coeff` finiteness, cutoff vanishing (`pme_cutoff_mask == 0` for `r2 >= rc2`), exact IEEE 754 Newton's 3rd law (`pme_pair_force`), 16-lane `pme_elec_step16` bounds with `l0` and `l15` equivalence |
+| `examples/mc_dose/` | 4,194,304 clinical MeV photons in 64³ thoracic CT phantom (`f32[16]` SPMD Woodcock + Klein-Nishina) | 149.0 to 199.4 M photons/s (16 threads; 17.8 M/s on 1 thread) | 118.2 to 122.1 M photons/s (16 threads; 12.8 M/s on 1 thread, scalar C) | Valid Woodcock probability (`0 <= mc_woodcock_prob <= 1`), Compton energy ratio (`0 <= mc_compton_ratio <= 1`), energy non-increase (`0 <= E' <= E`), non-negative voxel dose (`0 <= E_dep <= E`), `mc_cos_clamp` (`[-1, 1]`), `mc_sin2_from_cos` (`[0, 1]`), 3D voxel bounds (`mc_voxel_in_bounds`), 16-lane `mc_compton_step16` bounds with `l0` and `l15` equivalence |
+
+All seven engines match their C baselines on runtime diagnostics: `sw_sum = 15055134` and `my_sum = 201989600` in `dna_align`, `spikes = 245760` and `v10 = [-75.1, 40.3] mV` in `hodgkin_huxley`, NVE energy drift `dE/E = 2.4e-5` with momentum drift `|p|/N < 1e-7` in `molecular_dynamics`, exact log-likelihood sum `-7897196.0` with `ref_max_err = 6e-7` in `pair_hmm`, `boys_max_err = 5.1e-7` and `pbe_max_rel = 8.7e-7` in `quantum_chem`, `ref_max_rel = 3.76e-5` and checksum `1006358336.0` in `pme_electrostatics`, and exact energy conservation `E_err = 0.0000000` with `dep_frac = 0.3689` in `mc_dose`. The molecular dynamics benchmark runs fastest at `GOOSE_THREADS=8` (one thread per physical Zen 5 core, matching its 8 periodic slabs) because SMT thread contention and barrier wakeup latency affect sub-0.3 ms force steps at 16 threads.
+
+## Ray tracer renders and performance
+
+All five 1280×720 Rattle benchmark scenes (`256` samples per pixel, `4` bounces) rendered by `examples/ray_tracer/`:
+
+| `stairs` (27 primitives) | `town` (6.3K primitives) | `desk` (5.2M primitives) |
+| :---: | :---: | :---: |
+| ![stairs render](renders/stairs.jpg) | ![town render](renders/town.jpg) | ![desk render](renders/desk.jpg) |
+
+| `room` (5.9M primitives) | `hall` (11.4M primitives) |
+| :---: | :---: |
+| ![room render](renders/room.jpg) | ![hall render](renders/hall.jpg) |
+
+Measured on the same Ryzen 7 9800X3D with 16 threads at 1280×720, 256 samples per pixel, and 4 bounces. The `goose-asm` (`-O3`) column compiles Goose-emitted C (`goose -o out.c`) with `clang -O3 -march=native -mtune=native`. The `goose-pure` column is pure Goose compiled with `goose build --simd native` and no `crowd_asm.h`. The `rust-avx512-asm` column is the upstream Rattle reference binary, and Intel Embree 4 uses the same raygen, shading, scatter, dice tables, and tile scheduling with `libembree4` user-geometry callbacks.
+
+| Scene | `goose-asm` (`-O3`) | `rust-avx512-asm` | Intel Embree 4 | `goose-pure` | Parity against ref (`goose-asm`) |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `stairs` (27) | 0.576 s | **0.568 s** | 0.797 s | 0.80 s | MAE 0.0001, 85.23 dB |
+| `town` (6.3K) | **1.277 s** | 1.490 s | 1.838 s | 1.88 s | MAE 0.0023, 70.67 dB |
+| `desk` (5.2M) | **12.876 s** | 13.584 s | 29.150 s | 21.7 s | MAE 0.3505, 49.20 dB |
+| `room` (5.9M) | **12.631 s** | 13.036 s | 21.396 s | 21.5 s | MAE 0.1722, 53.78 dB |
+| `hall` (11.4M) | **17.427 s** | 18.939 s | 32.209 s | 31.3 s | MAE 1.1935, 42.06 dB |
+| **5-scene geomean** | **4.612 s** | 4.906 s | 7.826 s | 7.181 s | |
+| **3-large geomean** | **14.152 s** | 14.968 s | 27.184 s | 24.472 s | |
+
+Embree 4 builds BVHs 3 to 3.7× faster (`178` to `386 ms` compared to `534` to `1355 ms` on the large scenes), while the 240-ray software-prefetched crowd traversal and 16-wide sphere packets in Goose pull ahead on incoherent diffuse tracing.
+
+## Layout
+
+| Path | Contents |
+| --- | --- |
+| `bin/goose-antt` | POSIX launcher (`emit`, `verify`, `audit`) that builds and runs the native Goose verifier (`src/main.goose`) |
+| `src/` | Pure-Goose `goose-antt` verifier: arena AST, lexer, recursive-descent parser, JSON manifest validator, AnTT type/model/loop/needs emitters, FFI boundary auditor, runner, CLI, and native self-tests (`tests.goose`) |
+| `goose_logic/` | AnTT formal semantics for Goose (`Words` with two's-complement wrap, Euclidean modulo, and bitwise shifts; `Vectors` for integer SIMD types `U8x16`, `U8x64`, `I16x16`, `I16x32`, `I32x16`, `U32x16`, and `U64x8`; `Slices` for `List` folds, `tabulate`, and exact `gs_chunk` `par for` partitions; `Floats` with exact `as! uW` wrapping, float bit-casts, `Double3`, `Float3`, `F32x8`, `F32x16`, `F64x8`; and self-tests) |
+| `examples/ray_tracer_pure/` | Pure Goose ray-tracer optics, `binary64` and `binary32` math, BVH bounds, and 16-wide `simd for l in 16` kernels verified against upstream Rattle specs |
+| `examples/ray_tracer/` | Full Goose `plain` and `fast` path tracer (`optics.goose`, `plain.goose`, `bvh.goose`, `fast.goose`, `crowd_asm.h`, `scene_io.goose`, `stairs.goose`, `main.goose`) with AnTT proofs and FFI audit |
+| `examples/rounding/` | IEEE 754 `binary32` tie-mending and bit-cast kernels verified against unmodified upstream Rattle `rounding` specs |
+| `examples/chunks/` | Parallel row numbering with `par for` and `.chunk()` verified against unmodified upstream Rattle `chunks` specs |
+| `examples/zlib/` | RFC 1950/1951 zlib header, Adler-32, stored block, and canonical Huffman kernels plus RFC 1951 tables mounted into unmodified upstream Rattle `zlib/format` specs |
+| `examples/dna_align/` | 2-bit DNA reverse-complement, 64-wide `u8[64]` AVX-512 Smith-Waterman aligner with 32-wide `i16[32]` overflow fallback, and 8-wide `u64[8]` Myers 64-bit bit-parallel edit distance with `par for` batching |
+| `examples/hodgkin_huxley/` | 16-wide AVX-512 SoA Hodgkin-Huxley spiking neural network simulator with algebraic exponential sharing, Estrin Rush-Larsen decays, Montgomery batch inversion, 4-pack blocking, and PPM waveform trace output |
+| `examples/molecular_dynamics/` | 3D liquid-Argon Lennard-Jones shifted-force molecular dynamics engine with GROMACS-style 2D-column 4×16 cluster pairs, verified cyclic Newton's 3rd law half-lists, SIMD-pruned Verlet neighbor lists, and Velocity-Verlet NVE integration |
+| `examples/pair_hmm/` | GATK HaplotypeCaller Pair-HMM Forward engine with 2-row register-blocked 16-wide `f32[16]` AVX-512 fast path, verified `f32` underflow fallback to exact `f64`, and `par for` active-region batching |
+| `examples/quantum_chem/` | 16-wide AVX-512 Boys function `F_0..F_4` (`[6/6]` Padé + downward recursion + bit-cast `rsqrt` asymptotic branch) and DFT PBE exchange-correlation functional over 3D Becke quadrature grids with zero libm calls in hot loops |
+| `examples/pme_electrostatics/` | 16-wide AVX-512 biomolecular Ewald/PME short-range electrostatics (`erfc(alpha*r)/r`) and C12/C6 Lennard-Jones pair forces with 2-way Montgomery batch inversion, magic-add `exp(-x^2)`, and exact IEEE 754 Newton's 3rd law |
+| `examples/mc_dose/` | 16-wide AVX-512 SPMD clinical radiotherapy Monte Carlo photon transport over a 64³ heterogeneous thoracic CT phantom using Woodcock delta-tracking, Klein-Nishina Compton scattering, and worker-private 3D dose grids |
+| `bench/` | Goose benchmark and Pareto-frontier tracker (`main.goose`, `bench_exec.h`, `main.build`) plus git-tracked baseline history (`results.csv`) |
+| `renders/` | Compact 1280×720 JPEG renders of the five Rattle scenes produced by `examples/ray_tracer/` |
+| `skills/antt/` | Official AnTT proof-authoring skill from `anthropics/rattle` (`SKILL.md`, Apache-2.0) |
+| `skills/goose/` | Distilled Goose language reference, standard library map, and SIMD/parallel/BCE playbook (`SKILL.md`, `references/stdlib.md`, `references/spec_and_idioms.md`) |
+| `tasks/todo.md` | Development log, benchmark history, and prioritized computational science roadmap |
+
+## Setup
+
+`goose-antt` requires the Goose compiler (`goose`), a C compiler (`clang` or `gcc`), and AnTT (`antt` and `antt-core`) built from `anthropics/rattle`. No Python runtime is required.
+
+1. Clone `anthropics/rattle` into `upstream/rattle` and build `antt` and `antt-core`:
+
+```sh
+git clone https://github.com/anthropics/rattle.git upstream/rattle
+cargo build --release --manifest-path upstream/rattle/antt/Cargo.toml -p antt -p antt-core
+cp upstream/rattle/antt/target/release/antt upstream/rattle/antt/target/release/antt-core bin/
+```
+
+2. Run `./bench/setup.sh` to detect `clang`/`gcc`, build upstream `aardappel/goose` into `bin/goose` if missing, and build `bin/goose-antt.bin` and `bin/goose-bench` (or put `goose` on `PATH` / set `GOOSE_BIN=/path/to/goose`).
+
+## Verification commands
+
+Run the native Goose verifier self-test suite (parser, soundness, FFI-policy, and multi-output SIMD rejections):
+
+```sh
+GOOSE_CC=clang ./bin/goose build src/tests.goose -o /tmp/goose-antt-tests && /tmp/goose-antt-tests
+```
+
+Check `goose_logic` directly with `antt` and `antt-core`:
+
+```sh
+ANTT_CACHE_DIR=/tmp/goose-logic-cache ./bin/antt check -j 4 goose_logic/src
+./bin/antt-core --kernel proved --allow-native-ext nat --show GooseLogic.Tests.all_ok /tmp/goose-logic-cache
+```
+
+Verify and audit all twelve examples from a fresh cache:
+
+```sh
+for pkg in ray_tracer_pure ray_tracer rounding chunks zlib dna_align hodgkin_huxley molecular_dynamics pair_hmm quantum_chem pme_electrostatics mc_dose; do
+  ./bin/goose-antt verify "examples/$pkg" --no-cache --core
+  ./bin/goose-antt audit "examples/$pkg"
+done
+```
+
+Set `GOOSE_ANTT_ROOT` if invoking `bin/goose-antt` from a moved checkout. Remove generated verification caches with `rm -rf examples/*/.goose-antt`.
+
+## Building and running examples
+
+Build any example with `goose build --simd native` (using `GOOSE_CC=clang`):
+
+```sh
+# Ray tracer (built-in or saved .bin scene to P6 PPM)
+GOOSE_CC=clang goose build --simd native examples/ray_tracer/main.goose -o raytracer
+GOOSE_THREADS=16 ./raytracer fast stairs 1280 720 --stats > stairs.ppm
+
+# DNA alignment (smoke test + 16-thread GCUPS benchmark)
+GOOSE_CC=clang goose build --simd native examples/dna_align/main.goose -o dna_align
+GOOSE_THREADS=16 ./dna_align --bench
+
+# Hodgkin-Huxley spiking network (benchmark or voltage waveform PPM)
+GOOSE_CC=clang goose build --simd native examples/hodgkin_huxley/main.goose -o hodgkin_huxley
+GOOSE_THREADS=16 ./hodgkin_huxley --bench
+./hodgkin_huxley --trace trace.ppm
+
+# 3D Lennard-Jones molecular dynamics (NVE conservation + 32,000-atom benchmark)
+GOOSE_CC=clang goose build --simd native examples/molecular_dynamics/main.goose -o molecular_dynamics
+GOOSE_THREADS=8 ./molecular_dynamics --bench
+
+# GATK Pair-HMM Forward variant-calling engine (262,144 read-haplotype pairs)
+GOOSE_CC=clang goose build --simd native examples/pair_hmm/main.goose -o pair_hmm
+GOOSE_THREADS=16 ./pair_hmm --bench
+
+# Quantum chemistry Boys F_0..F_4 + DFT PBE XC grid (33.55M points)
+GOOSE_CC=clang goose build --simd native examples/quantum_chem/main.goose -o quantum_chem
+GOOSE_THREADS=16 ./quantum_chem --bench
+
+# Biomolecular Ewald/PME short-range electrostatics + LJ (33.55M pairs)
+GOOSE_CC=clang goose build --simd native examples/pme_electrostatics/main.goose -o pme_electrostatics
+GOOSE_THREADS=16 ./pme_electrostatics --bench
+
+# Clinical radiotherapy Monte Carlo dose transport (4.19M photons, 64^3 CT)
+GOOSE_CC=clang goose build --simd native examples/mc_dose/main.goose -o mc_dose
+GOOSE_THREADS=16 ./mc_dose --bench
+```
+
+### Benchmark and Pareto-frontier tracker
+
+`bench/` builds and benchmarks both the seven pure-Goose computational science engines and their portable native C baselines (`bench/c_baselines/*.c`, compiled with `-O3 -march=native -ffp-contract=fast -pthread`) on any host machine. Results are tracked in [`bench/results.csv`](bench/results.csv), classified against the Pareto frontier over `(1T throughput, MT throughput, error metric)` (`DOMINATES`, `PARETO`, `PARITY`, `REGRESSION`), and plotted directly in Goose (`bench/charts.goose` + `bench/tmpl.goose`):
+
+```sh
+# One-time setup on a new machine (detects clang/gcc, installs upstream goose if needed, builds bin/goose-bench)
+./bench/setup.sh
+
+# Compare current code against the tracked Pareto frontier (exit 1 on regression with --strict)
+./bin/goose-bench run --runs 3 --strict
+
+# Record new Goose + C results to bench/results.csv and regenerate SVG charts
+./bin/goose-bench run --runs 3 --record --label my-opt
+
+# Inspect the current Pareto frontier, compare snapshots, or regenerate SVG charts
+./bin/goose-bench frontier
+./bin/goose-bench compare --base baseline --head my-opt
+./bin/goose-bench plot
+```
+
+## How verification works
+
+For each package with a `goose-antt.json` manifest, `goose-antt verify` runs these steps:
+
+1. Runs `goose check --stats` on `entry` and `goose check` on every file listed in `sources`.
+2. Runs `goose doc` on every source file and confirms that all contracted functions and `model-fns` exist uniquely and are not `extern` declarations.
+3. Scans all `.goose` files in the package tree recursively and rejects any `extern` declaration not listed in `allow-ffi` (defaulting to zero allowed FFI declarations).
+4. Lowers parsed Goose structs, enums, const tables, type aliases, and pure functions (including `match` expressions, multi-return tuples, slice `for` folds, `par for` over `.chunk()`, and `simd for l in 8`, `16`, `32`, or `64` loops) into `.goose-antt/{types,model,needs,verify}`, refusing declared axioms, tautological postconditions, recursion, mutable `T&` parameters, and non-tail early returns.
+5. Runs `bin/antt check -j 4 .goose-antt/verify/src`, mounting Goose-generated `types` libraries directly into unmodified upstream Rattle or domain specifications.
+6. Runs `bin/antt-core --kernel proved --show verify.seal .goose-antt/.cache` with each manifest's `native-extensions` (`nat`, plus `char` and `string` in `examples/chunks`) to recheck the transitive proof closure in the proved AnTT kernel.
+
+## Proved scope and trust boundary
+
+All twelve examples verify with zero axioms and zero holes.
+
+- `examples/ray_tracer_pure` (12 contracts, 0 externs) proves `binary64` exactness and rounding (`p_fixed`, `p_point`, `p_fraction`, `p_color`, `p_die`, `p_develop_tone`, `p_develop`), `binary32` exactness (`f_fixed`), all 12 BVH containment inequalities (`box1_join`), `IsI16` bounds (`sat_add_i16`), 16-lane center-ray `Rounds binary32` (`simd16_sphere_discriminant`), and 16-lane `IsMinF32` (`simd16_select_closer`), plus type-checked witnesses for `picture`, `SpecConverges`, `HitIsFirst`, and `Quadratic` against Goose-generated `Rattle.optics.types`.
+- `examples/ray_tracer` (13 contracts, 27 audited externs) proves `p_fixed`, `p_point`, `p_fraction`, `p_color`, `p_die`, `p_develop_tone`, and `p_develop` in `plain.goose`, `f_fixed`, `f_point`, `box1_join`, and `sat_add_i16` in `bvh.goose`, and the 16-lane tree bounds `reduce_min16` and `reduce_max16` in `fast.goose`.
+- `examples/rounding` (13 contracts, 0 externs) proves `listed`, `mend`, all nine upstream `binary32` tie-mending chains covering the 31 Rattle bit patterns, and `f32_abs_bits` / `f32_sign_bit` against unmodified `Rattle.rounding.specs`.
+- `examples/chunks` (2 contracts, 0 externs) proves `number_rows_chunked` (using real Goose `par for` and `.chunk()`) and `number_rows` against unmodified `Rattle.chunks.specs`.
+- `examples/zlib` (10 contracts, 0 externs) mounts Goose-generated RFC 1951 constant tables as `Rattle.format.types` and proves `is_header`, `stored_size`, `adler32`, `adler32_trailer`, `stored_block_header`, and five canonical Huffman checks against unmodified `Rattle.format.specs`.
+- `examples/dna_align` (13 contracts, 0 externs) proves 2-bit Watson-Crick complement involution, `par for` reverse-complement involution on all valid DNA sequences, `gc_count` fold equivalence, saturating `i16` overflow-flag soundness, scalar, 64-lane `u8` (`sw_cell_u8_fast`, `sw_step64_u8`), and 32-lane `i16` (`sw_step32_i16`) Smith-Waterman DP equivalence and overflow freedom, branchless 4-way 2-bit DNA mask selection (`myers_eq_select`, `myers_eq_select8`), and Myers (1999) Theorem 1 bit-vector equivalence to Levenshtein DP on all 64 rows plus `pv & mv == 0` invariance and exact score updates across scalar and 8-lane `u64[8]` (`myers_step64`, `myers_score_delta`, `myers_advance8`).
+- `examples/hodgkin_huxley` (14 contracts, 0 externs) proves singularity-free `vtrap_patch` finiteness and strict positivity for `x` in `[-128, 128]` (covering the `x = 0` removable singularities at `V = -40 mV` and `-55 mV`), 3-way and 4-way Montgomery batch inversion finiteness, range bounds, and `2^-20` reciprocal accuracy (`hh_batch_inv3`, `hh_batch_inv4`), degree-3 Estrin Rush-Larsen decay finiteness and `[0, 1]` invariance under exact IEEE 754 `binary32` (`exp_poly3_decay`), rational and fused unclamped `[0, 1]` gating invariance (`hh_gate_inf`, `gate_step_scalar`, `gate_step16`, `gate_step_fused`, `gate_step_fused16`, `gate_step_rat`), equilibrium voltage bounds (`hh_v_inf`, `hh_v_inf_ext`), and the `[-77, +50] mV` envelope (`voltage_step_scalar`, `voltage_step16`).
+- `examples/molecular_dynamics` (16 contracts, 0 externs) proves `wrap_pbc` box containment, `min_image` `[-L/2, L/2]` containment and exact IEEE 754 antisymmetry, shifted-force Lennard-Jones bounds, zero force beyond cutoff, cutoff continuity at `r = 2.5` for double-division (`lj_coeff_inner`, `lj_coeff_scalar`, `lj_coeff16`), single-division (`lj_coeff_fast_inner`, `lj_coeff_fast_scalar`), and zero-sqrt bit-cast `rsqrt` (`lj_coeff_div_rsqrt_inner`, `lj_coeff_div_rsqrt_scalar`) kernels, exact IEEE 754 Newton's 3rd law (`lj_pair_force`, `lj_pair_force_fast`, `lj_pair_force_div_rsqrt`), exact tournament antisymmetry and totality of both cyclic (`cyclic_half_keep`) and periodic adjacent slab (`slab_half_keep`) N3L schedulers, and 16-lane `verlet_drift16` / `verlet_kick16` bounds plus algebraic time-reversibility of Velocity-Verlet over `ℝ`.
+- `examples/pair_hmm` (10 contracts, 0 externs) proves `phmm_prior_f32` match and mismatch emission bounds, one-step `f32` (`[0, 2^122]`) and `f64` (`[0, 2^502]`) 3-state DP cell finiteness and non-negativity (`phmm_cell_m_f32`, `phmm_cell_i_f32`, `phmm_cell_d_f32`, `phmm_cell_m_f64`, `phmm_cell_i_f64`, `phmm_cell_d_f64`), underflow-trigger soundness (`phmm_needs_f64` guaranteeing `acc >= 2^-93` whenever accepted), and all-lane bounds plus `l0` and last-lane scalar DP equivalence for 16-lane `f32[16]` and 8-lane `f64[8]` (`phmm_step16_f32`, `phmm_step8_f64`).
+- `examples/quantum_chem` (10 contracts, 0 externs) proves pole-free `[6/6]` Padé `boys_f4_pade` finiteness on `[0, 20]`, downward Boys recursion (`boys_downward_step`, `boys_downward16`) and asymptotic branch (`boys_asymp_f0`, `boys_asymp_step`) non-negativity and bounds, Becke grid low-density guard (`pbe_rho_guard >= 2^-40`), Lieb-Oxford exchange enhancement bound (`1 <= pbe_fx(s^2) <= 1.805`, covering `binary32(1.804)`), derivative monotonicity (`0 <= pbe_dfx_ds2 <= 1/4`), negative exchange energy (`pbe_x_energy <= 0`), and all-lane `pbe_x_step16` bounds with `l0` and `l15` scalar equivalence.
+- `examples/pme_electrostatics` (8 contracts, 0 externs) proves pole-free A&S 7.1.26 `pme_as_t` (`[0, 1]`), `pme_erfcx_poly` and `pme_damping` bounds, `pme_elec_coeff` and `pme_lj_coeff` finiteness, cutoff vanishing (`pme_cutoff_mask == 0` whenever `r2 >= rc2`), exact IEEE 754 Newton's 3rd law (`pme_pair_force`), and all-lane `pme_elec_step16` bounds with `l0` and `l15` scalar equivalence.
+- `examples/mc_dose` (8 contracts, 0 externs) proves valid Woodcock probability (`0 <= mc_woodcock_prob <= 1`), Compton energy ratio (`0 <= mc_compton_ratio <= 1`), photon energy non-increase (`0 <= mc_compton_energy <= E`), non-negative voxel dose deposition (`0 <= mc_deposit_energy <= E`), `mc_cos_clamp` (`[-1, 1]`), `mc_sin2_from_cos` (`[0, 1]`), exact 3D CT voxel bounds (`mc_voxel_in_bounds`), and all-lane `mc_compton_step16` bounds with `l0` and `l15` scalar equivalence.
+
+`goose-antt` verifies pure Goose at the lowered source and model level. The trusted base includes the Goose front end, C code generation, the C compiler, the `goose-antt` lowering pass, AnTT (`antt` and `antt-core`), the AnTT native extensions declared in each manifest (`nat` across packages, plus `char` and `string` in `examples/chunks`), and any `extern` FFI kernels listed in `allow-ffi` (`crowd_asm.h` in `examples/ray_tracer`). Whole-program driver loops (full path-tracing loops, Smith-Waterman multi-row drivers, Triple-Padé evaluation in `hh_step_2packs_inter`, GROMACS cluster-list assembly, the 2-row Pair-HMM driver loop in `pair_hmm_read_vs_16haps`, the `quantum_chem` and `pme_electrostatics` 2-pack FMA helpers, the `mc_dose` lockstep transport loop, and `crowd_asm.h` kernels) are outside the contracted kernel set.
+
+## Rationale
+
+High-throughput scientific code usually forces a split between readable reference code and hand-tuned C, C++, or assembly intrinsics. In this repository, Goose and AnTT divide the work cleanly.
+
+Goose handles parallelism, memory safety, and native SIMD code generation on its own. Its borrow and effect checker enforces disjoint `.chunk()` writes, index-only writes, and side-effect freedom inside `par for`, while `simd for` lowers directly to native AVX-512 vectors. AnTT does not speed up generated machine code and does not prove `par for` race freedom; Goose already provides those guarantees.
+
+AnTT is what makes aggressive kernel optimizations safe to adopt. Dropping `exp()`, `sqrt()`, and `[0, 1]` clamps, introducing bit-cast `rsqrt`, switching to 8-bit dynamic programming with overflow fallbacks, or partitioning Newton's 3rd law across periodic slabs all introduce failure modes that smoke tests easily miss: silent NaNs at removable singularities (`V = -40 mV` and `-55 mV`), gate values drifting outside `[0, 1]`, asymmetric rounding breaking `F(-dr) == -F(dr)`, or wrap-around bugs dropping or double-counting atom pairs. Zero-axiom AnTT proofs check those invariants across the full input domain under exact IEEE 754 `binary32` and `binary64` semantics.
+
+## Where this approach helps
+
+Workstation-class prototyping is the most immediate beneficiary. Running 65,536 Hodgkin-Huxley neurons at over 11 billion neuron-steps per second, one million DNA alignments in under 10 ms, 33.5 million quantum-chemistry or PME evaluations in a few milliseconds, or 4.2 million radiotherapy photons in ~25 ms on an 8-core desktop CPU turns parameter sweeps and model exploration from batch jobs into interactive runs without requiring a GPU cluster.
+
+The single-source structure also helps code review and reproducibility. Domain scientists and reviewers can inspect the short pure-Goose kernel files (`dna_core.goose`, `hh_core.goose`, `md_core.goose`, `pair_hmm_core.goose`, `qchem_core.goose`, `pme_core.goose`, `mc_core.goose`) instead of auditing separate Python reference scripts and opaque AVX-512 intrinsic files that drift apart over time. Because every `extern` declaration is gated by `allow-ffi` and audited by `goose-antt audit`, all seven computational science engines compile with zero FFI escape hatches.
+
+## Remaining gaps
+
+- **Outer driver loops are not yet verified.** AnTT verifies the contracted pure kernels, not the orchestration code in `main.goose` (such as neighbor-list construction, halo buffer indexing, or calling `verlet_drift16` with the right time-step argument). Those paths still rely on Goose's type/bounds/effect checker and runtime conservation or checksum assertions.
+- **Production scientific ecosystems need more than core kernels.** The seven engines cover core numerical, Monte Carlo, and bit-parallel kernels, not full production suites. Real lab workflows also need synaptic connectivity and multi-compartment morphology for neuroscience, bonded terms and reciprocal-space FFTs for biomolecular MD, affine-gap CIGAR traceback with FASTQ/BAM/VCF I/O for genomics, and full DICOM/cross-section tables for clinical radiotherapy.
+- **Upstream Goose SIMD intrinsics leave further performance on the table.** Upstream Goose's `codegen_spmd.h` currently lowers `math::mul_add` as a scalar call per lane (`LF_CALL`) rather than a vector FMA instruction, and has no hardware `vrsqrt14ps` lane operation. Prototyping vector `LF_FMA` in Goose's SPMD backend (emitting 254 `vfmadd.*zmm` instructions) lifted `hodgkin_huxley` to 12.98 B neuron-steps/s on 16 threads (1.83 B/s on 1 thread) with exact spike counts, and compiling Goose's emitted C with `clang -O3` lifted `molecular_dynamics` to 125.2 M atom-steps/s on 8 threads. The committed examples intentionally remain compatible with unmodified upstream Goose (`aardappel/goose`).
+- **Sequential setup steps cap multi-core MD scaling.** In `examples/molecular_dynamics/main.goose`, `bin_and_pack_atoms` and `build_ghost_directory` still run sequentially during neighbor-list rebuilds, keeping 8-core scaling at ~6.7x instead of approaching 7.5x+.
+
+## License
+
+Apache License 2.0 (SPDX `Apache-2.0`). See [LICENSE](LICENSE). Upstream Goose and the specifications cloned into `upstream/rattle` are also licensed under Apache-2.0 by their authors.

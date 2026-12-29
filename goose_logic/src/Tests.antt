@@ -1,0 +1,236 @@
+-- Self-contained tests for GooseLogic (`Words` and `Floats`).
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌
+from RattleIeee.Float use fin, inf, nan
+from RattleIntegers.Integer use negsuc, pos, ℤ, ◌+ℤ◌
+from std.Bool use false, true
+from std.List use [], ◌∷◌
+from std.Path use refl, ◌≡◌
+from GooseLogic.Slices use
+    fold_range, fold_range_go, fold_range_incl, fold_range_u, fold_range_u_go,
+    fold_range_u_incl, par_chunks_tabulate_checked, slice_get_u, slice_sub,
+    tabulate_go
+from GooseLogic.Words use
+    InU8, wrap_u8, wrap_u8_in_range, add_u8_wrap, sub_u8_wrap,
+    int_to_u8_wrap, wrap_i16, int_mod_euclid, nat_min, nat_max,
+    band_u8, bor_u8, bxor_u8, bnot_u8, shl_u8, shr_u8,
+    band_i8, bnot_i8, shl_i8, shr_i8
+from GooseLogic.Vectors use u8x16_splat, u8x64_splat, i16x16_splat, i16x32_splat, u64x8_splat
+from GooseLogic.Floats use
+    Float, F32x8, F32x16,
+    bits_of_f32, f32_of_bits, bits_of_f64, f64_of_bits,
+    f64_min, f64_max, f64_lt, f64_of_nat, f64_to_u8_wrap, f64_to_u8_wrap_lt,
+    f32_add, f32x8_splat, f32x8_add, f32x16_splat, f32x16_add, f32x16_min, f32_min,
+    f64x8_splat
+
+pub wrap_u8_zero : wrap_u8 256 ≡ 0
+wrap_u8_zero = refl
+
+pub add_u8_wrap_test : add_u8_wrap 200 100 ≡ 44
+add_u8_wrap_test = refl
+
+pub sub_u8_wrap_test : sub_u8_wrap 0 1 ≡ 255
+sub_u8_wrap_test = refl
+
+pub int_to_u8_neg : int_to_u8_wrap (negsuc 0) ≡ 255
+int_to_u8_neg = refl
+
+pub int_to_u8_over : int_to_u8_wrap (pos 300) ≡ 44
+int_to_u8_over = refl
+
+pub wrap_i16_over : wrap_i16 (pos 40000) ≡ negsuc 25535
+wrap_i16_over = refl
+
+pub wrap_i16_u16max : wrap_i16 (pos 65535) ≡ negsuc 0
+wrap_i16_u16max = refl
+
+pub wrap_i16_min : wrap_i16 (negsuc 32767) ≡ negsuc 32767
+wrap_i16_min = refl
+
+pub euclid_neg_pos : int_mod_euclid (negsuc 0) (pos 4) ≡ pos 3
+euclid_neg_pos = refl
+
+pub euclid_exact_neg : int_mod_euclid (negsuc 3) (pos 4) ≡ pos 0
+euclid_exact_neg = refl
+
+pub euclid_neg_neg : int_mod_euclid (negsuc 0) (negsuc 3) ≡ pos 3
+euclid_neg_neg = refl
+
+pub euclid_pos_neg : int_mod_euclid (pos 5) (negsuc 3) ≡ pos 1
+euclid_pos_neg = refl
+
+pub wrap_u8_bound : (n : ℕ) → InU8 (wrap_u8 n)
+wrap_u8_bound = wrap_u8_in_range
+
+pub nat_min_test : nat_min 9 3 ≡ 3
+nat_min_test = refl
+
+pub nat_max_test : nat_max 9 3 ≡ 9
+nat_max_test = refl
+
+pub f64_to_u8_wrap_zero : f64_to_u8_wrap (f64_of_nat 0) ≡ 0
+f64_to_u8_wrap_zero = refl
+
+pub f64_to_u8_wrap_neg_zero : f64_to_u8_wrap (fin true 0 (pos 0)) ≡ 0
+f64_to_u8_wrap_neg_zero = refl
+
+pub f64_to_u8_wrap_neg_half : f64_to_u8_wrap (fin true 1 (negsuc 0)) ≡ 0
+f64_to_u8_wrap_neg_half = refl
+
+pub f64_to_u8_wrap_three : f64_to_u8_wrap (fin false 3 (pos 0)) ≡ 3
+f64_to_u8_wrap_three = refl
+
+pub f64_to_u8_wrap_neg : f64_to_u8_wrap (fin true 1 (pos 0)) ≡ 255
+f64_to_u8_wrap_neg = refl
+
+pub f64_to_u8_wrap_inf : f64_to_u8_wrap (inf false) ≡ 0
+f64_to_u8_wrap_inf = refl
+
+pub f64_to_u8_wrap_nan : f64_to_u8_wrap (nan false false 1) ≡ 0
+f64_to_u8_wrap_nan = refl
+
+pub f64_to_u8_wrap_bound : (x : Float) → f64_to_u8_wrap x < 256
+f64_to_u8_wrap_bound = f64_to_u8_wrap_lt
+
+pub f64_min_lt : (a b : Float) → f64_lt b a ≡ true → f64_min a b ≡ b
+f64_min_lt a b h = rw h refl
+
+pub f64_max_lt : (a b : Float) → f64_lt a b ≡ true → f64_max a b ≡ b
+f64_max_lt a b h = rw h refl
+
+pub f32x8_splat_l7 : (x : Float) → (f32x8_splat x).l7 ≡ x
+f32x8_splat_l7 x = refl
+
+pub f32x8_add_l7 : (a b : F32x8) → (f32x8_add a b).l7 ≡ f32_add a.l7 b.l7
+f32x8_add_l7 a b = refl
+
+pub f32x16_splat_l0 : (x : Float) → (f32x16_splat x).l0 ≡ x
+f32x16_splat_l0 x = refl
+
+pub f32x16_splat_l15 : (x : Float) → (f32x16_splat x).l15 ≡ x
+f32x16_splat_l15 x = refl
+
+pub f32x16_add_l15 : (a b : F32x16) → (f32x16_add a b).l15 ≡ f32_add a.l15 b.l15
+f32x16_add_l15 a b = refl
+
+pub f32x16_min_l15 : (a b : F32x16) → (f32x16_min a b).l15 ≡ f32_min a.l15 b.l15
+f32x16_min_l15 a b = refl
+
+pub band_u8_test : band_u8 240 15 ≡ 0
+band_u8_test = refl
+
+pub bor_u8_test : bor_u8 240 15 ≡ 255
+bor_u8_test = refl
+
+pub bxor_u8_test : bxor_u8 170 255 ≡ 85
+bxor_u8_test = refl
+
+pub bnot_u8_test : bnot_u8 15 ≡ 240
+bnot_u8_test = refl
+
+pub shl_u8_mask_test : shl_u8 1 8 ≡ 1
+shl_u8_mask_test = refl
+
+pub shl_u8_wrap_test : shl_u8 128 1 ≡ 0
+shl_u8_wrap_test = refl
+
+pub shr_u8_test : shr_u8 128 1 ≡ 64
+shr_u8_test = refl
+
+pub band_i8_test : band_i8 (negsuc 0) (pos 15) ≡ pos 15
+band_i8_test = refl
+
+pub bnot_i8_test : bnot_i8 (pos 0) ≡ negsuc 0
+bnot_i8_test = refl
+
+pub shl_i8_sign_test : shl_i8 (pos 1) 7 ≡ negsuc 127
+shl_i8_sign_test = refl
+
+pub shr_i8_arith_neg1 : shr_i8 (negsuc 0) 1 ≡ negsuc 0
+shr_i8_arith_neg1 = refl
+
+pub shr_i8_arith_neg5 : shr_i8 (negsuc 4) 1 ≡ negsuc 2
+shr_i8_arith_neg5 = refl
+
+pub bits_f32_one : bits_of_f32 (fin false 1 (pos 0)) ≡ 1065353216
+bits_f32_one = refl
+
+pub f32_of_bits_one : f32_of_bits 1065353216 ≡ fin false 1 (pos 0)
+f32_of_bits_one = refl
+
+pub f32_bits_roundtrip : bits_of_f32 (f32_of_bits 994221367) ≡ 994221367
+f32_bits_roundtrip = refl
+
+pub f64_bits_roundtrip : bits_of_f64 (f64_of_bits 4607182418800017408) ≡ 4607182418800017408
+f64_bits_roundtrip = refl
+
+pub u8x16_splat_l15 : (x : ℕ) → (u8x16_splat x).l15 ≡ x
+u8x16_splat_l15 x = refl
+
+pub u8x64_splat_l63 : (x : ℕ) → (u8x64_splat x).l63 ≡ x
+u8x64_splat_l63 x = refl
+
+pub i16x16_splat_l15 : (x : ℤ) → (i16x16_splat x).l15 ≡ x
+i16x16_splat_l15 x = refl
+
+pub i16x32_splat_l31 : (x : ℤ) → (i16x32_splat x).l31 ≡ x
+i16x32_splat_l31 x = refl
+
+pub u64x8_splat_l7 : (x : ℕ) → (u64x8_splat x).l7 ≡ x
+u64x8_splat_l7 x = refl
+
+pub f64x8_splat_l7 : (x : Float) → (f64x8_splat x).l7 ≡ x
+f64x8_splat_l7 x = refl
+
+pub fold_range_empty_neg : fold_range (λ acc i. acc +ℤ i) (pos 7) (pos 0) (negsuc 0) ≡ pos 7
+fold_range_empty_neg = refl
+
+pub fold_range_cross_zero : fold_range (λ acc i. acc +ℤ i) (pos 0) (negsuc 0) (pos 2) ≡ pos 0
+unfolding fold_range_go
+fold_range_cross_zero = refl
+
+pub fold_range_neg_to_neg : fold_range (λ acc i. acc +ℤ i) (pos 0) (negsuc 4) (negsuc 1) ≡ negsuc 11
+unfolding fold_range_go
+fold_range_neg_to_neg = refl
+
+pub fold_range_incl_neg : fold_range_incl (λ acc i. acc +ℤ i) (pos 0) (negsuc 1) (pos 1) ≡ negsuc 1
+unfolding fold_range_go
+fold_range_incl_neg = refl
+
+pub fold_range_u_sum : fold_range_u (λ acc i. acc + i) 0 1 5 ≡ 10
+unfolding fold_range_u_go
+fold_range_u_sum = refl
+
+pub fold_range_u_incl_sum : fold_range_u_incl (λ acc i. acc + i) 0 1 4 ≡ 10
+unfolding fold_range_u_go
+fold_range_u_incl_sum = refl
+
+pub slice_sub_get_test : slice_get_u (slice_sub (10 ∷ 20 ∷ 30 ∷ 40 ∷ []) (pos 1) (pos 3)) (pos 1) ≡ 30
+slice_sub_get_test = refl
+
+pub par_chunks_zero_rows : par_chunks_tabulate_checked {A = ℕ} 3 (pos 0) 9 (λ _ _. 1) ≡ 9 ∷ 9 ∷ 9 ∷ []
+unfolding tabulate_go
+par_chunks_zero_rows = refl
+
+pub par_chunks_neg_rows : par_chunks_tabulate_checked {A = ℕ} 2 (negsuc 0) 5 (λ _ _. 1) ≡ 5 ∷ 5 ∷ []
+unfolding tabulate_go
+par_chunks_neg_rows = refl
+
+pub all_ok :
+    (add_u8_wrap 200 100 ≡ 44) × (sub_u8_wrap 0 1 ≡ 255)
+    × (wrap_i16 (pos 40000) ≡ negsuc 25535)
+    × (int_mod_euclid (negsuc 0) (pos 4) ≡ pos 3)
+    × (f64_to_u8_wrap (fin true 1 (pos 0)) ≡ 255)
+    × (shl_u8 1 8 ≡ 1) × (shr_i8 (negsuc 4) 1 ≡ negsuc 2)
+    × (bits_of_f32 (f32_of_bits 994221367) ≡ 994221367)
+    × (fold_range (λ acc i. acc +ℤ i) (pos 7) (pos 0) (negsuc 0) ≡ pos 7)
+    × (fold_range (λ acc i. acc +ℤ i) (pos 0) (negsuc 0) (pos 2) ≡ pos 0)
+    × (par_chunks_tabulate_checked {A = ℕ} 3 (pos 0) 9 (λ _ _. 1) ≡ 9 ∷ 9 ∷ 9 ∷ [])
+    × ((u8x64_splat 7).l63 ≡ 7)
+    × ((i16x32_splat (pos 9)).l31 ≡ pos 9)
+    × ((u64x8_splat 42).l7 ≡ 42)
+all_ok =
+    (add_u8_wrap_test, sub_u8_wrap_test, wrap_i16_over, euclid_neg_pos,
+     f64_to_u8_wrap_neg, shl_u8_mask_test, shr_i8_arith_neg5, f32_bits_roundtrip,
+     fold_range_empty_neg, fold_range_cross_zero, par_chunks_zero_rows,
+     u8x64_splat_l63 7, i16x32_splat_l31 (pos 9), u64x8_splat_l7 42)

@@ -1,0 +1,45 @@
+#!/usr/bin/env sh
+# Launcher for the native Goose `goose-antt` verifier.
+# Automatically builds `bin/goose-antt.bin` from `src/main.goose` when missing
+# or when any file under `src/` is newer than the compiled binary.
+set -eu
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+BIN="$ROOT/bin/goose-antt.bin"
+
+needs_build=0
+if [ ! -x "$BIN" ]; then
+    needs_build=1
+else
+    for f in "$ROOT"/src/*.goose "$ROOT"/src/exec.h "$ROOT"/src/main.build; do
+        if [ -f "$f" ] && [ "$f" -nt "$BIN" ]; then
+            needs_build=1
+            break
+        fi
+    done
+fi
+
+if [ "$needs_build" -eq 1 ]; then
+    GOOSE="${GOOSE_BIN:-}"
+    if [ -z "$GOOSE" ]; then
+        if [ -x "$ROOT/bin/goose" ]; then
+            GOOSE="$ROOT/bin/goose"
+        elif command -v goose >/dev/null 2>&1; then
+            GOOSE="$(command -v goose)"
+        else
+            echo "goose-antt: goose compiler not found (run ./bench/setup.sh or set GOOSE_BIN)" >&2
+            exit 1
+        fi
+    fi
+    if [ -z "${GOOSE_CC:-}" ]; then
+        if command -v clang >/dev/null 2>&1; then
+            GOOSE_CC=clang
+        else
+            GOOSE_CC=cc
+        fi
+        export GOOSE_CC
+    fi
+    "$GOOSE" build --simd native "$ROOT/src/main.goose" -o "$BIN" >/dev/null
+fi
+
+exec "$BIN" "$@"

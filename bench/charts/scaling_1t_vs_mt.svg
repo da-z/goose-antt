@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 474" width="920" height="474" role="img" aria-label="Multi-core scaling in pure Goose">
+  <defs>
+    <style>
+      .paper { fill: #ffffff; }
+      .title { font: 700 20px Georgia, 'Times New Roman', serif; fill: #1d3d63; }
+      .sub { font: 400 12.5px -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif; fill: #5b6b7c; }
+      .lbl { font: 500 12.5px -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif; fill: #1d3d63; }
+      .val { font: 600 12px -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif; fill: #1d3d63; font-variant-numeric: tabular-nums; }
+      .val-neg { font: 600 12px -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif; fill: #9a3412; font-variant-numeric: tabular-nums; }
+      .dim { font: 400 11px -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif; fill: #64748b; font-variant-numeric: tabular-nums; }
+      .axis { font: 400 11px -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif; fill: #64748b; font-variant-numeric: tabular-nums; }
+      .ref-lbl { font: 600 11px -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif; fill: #1d3d63; }
+      .foot { font: 400 10.5px -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif; fill: #64748b; }
+      .grid { stroke: #e8eef3; stroke-width: 1; }
+      .zero { stroke: #94a3b8; stroke-width: 1; }
+      .ref { stroke: #1d3d63; stroke-width: 1.25; }
+      .ref-dash { stroke: #64748b; stroke-width: 1.25; stroke-dasharray: 3 3; }
+      .bar-pos { fill: #2563eb; }
+      .bar-neg { fill: #c2410c; }
+      .stem { stroke: #cbd5e1; stroke-width: 2; }
+      .stem-hi { stroke: #93c5fd; stroke-width: 2; }
+      .dot-hi { fill: #1d4ed8; }
+      .dot-lo { fill: #64748b; }
+    </style>
+  </defs>
+  <rect class="paper" x="0" y="0" width="920" height="474"/>
+  <text class="title" x="24" y="36">Multi-core scaling in pure Goose</text>
+  <text class="sub" x="24" y="57">Measured median speedup (MT / 1T) using Goose par for + AVX-512 simd for on AMD Ryzen 7 9800X3D 8-Core Processor</text>
+  <line class="zero" x1="224" y1="86" x2="224" y2="416"/>
+  <text class="axis" x="224" y="434" text-anchor="middle">0x</text>
+  <line class="grid" x1="291" y1="86" x2="291" y2="416"/>
+  <text class="axis" x="291" y="434" text-anchor="middle">2x</text>
+  <line class="grid" x1="358" y1="86" x2="358" y2="416"/>
+  <text class="axis" x="358" y="434" text-anchor="middle">4x</text>
+  <line class="grid" x1="425" y1="86" x2="425" y2="416"/>
+  <text class="axis" x="425" y="434" text-anchor="middle">6x</text>
+  <line class="ref-dash" x1="492" y1="86" x2="492" y2="416"/>
+  <text class="axis" x="492" y="434" text-anchor="middle">8x</text>
+  <line class="grid" x1="559" y1="86" x2="559" y2="416"/>
+  <text class="axis" x="559" y="434" text-anchor="middle">10x</text>
+  <line class="grid" x1="626" y1="86" x2="626" y2="416"/>
+  <text class="axis" x="626" y="434" text-anchor="middle">12x</text>
+  <line class="grid" x1="694" y1="86" x2="694" y2="416"/>
+  <text class="axis" x="694" y="434" text-anchor="middle">14x</text>
+  <text class="ref-lbl" x="492" y="80" text-anchor="middle">8 physical cores</text>
+  <text class="lbl" x="210" y="111" text-anchor="end">Radiotherapy MC dose</text>
+  <line class="stem-hi" x1="224" y1="107" x2="646" y2="107"/>
+  <circle class="dot-hi" cx="646" cy="107" r="5"/>
+  <text class="val" x="658" y="111">12.59x</text>
+  <text class="dim" x="710" y="111">17.8 to 224.1 (16T)</text>
+  <text class="lbl" x="210" y="147" text-anchor="end">Myers edit distance (u64[8])</text>
+  <line class="stem-hi" x1="224" y1="143" x2="549" y2="143"/>
+  <circle class="dot-hi" cx="549" cy="143" r="5"/>
+  <text class="val" x="561" y="147">9.70x</text>
+  <text class="dim" x="613" y="147">272.6 to 2644.1 (16T)</text>
+  <text class="lbl" x="210" y="183" text-anchor="end">DFT PBE exchange-corr.</text>
+  <line class="stem-hi" x1="224" y1="179" x2="501" y2="179"/>
+  <circle class="dot-hi" cx="501" cy="179" r="5"/>
+  <text class="val" x="513" y="183">8.26x</text>
+  <text class="dim" x="565" y="183">670.1 to 5535.3 (16T)</text>
+  <text class="lbl" x="210" y="219" text-anchor="end">Hodgkin-Huxley (f32[16])</text>
+  <line class="stem" x1="224" y1="215" x2="479" y2="215"/>
+  <circle class="dot-lo" cx="479" cy="215" r="5"/>
+  <text class="val" x="491" y="219">7.60x</text>
+  <text class="dim" x="543" y="219">1829.1 to 13903.6 (16T)</text>
+  <text class="lbl" x="210" y="255" text-anchor="end">Smith-Waterman (u8[64])</text>
+  <line class="stem" x1="224" y1="251" x2="452" y2="251"/>
+  <circle class="dot-lo" cx="452" cy="251" r="5"/>
+  <text class="val" x="464" y="255">6.81x</text>
+  <text class="dim" x="516" y="255">136.9 to 932.7 (16T)</text>
+  <text class="lbl" x="210" y="291" text-anchor="end">Molecular dynamics LJ (8T)</text>
+  <line class="stem" x1="224" y1="287" x2="447" y2="287"/>
+  <circle class="dot-lo" cx="447" cy="287" r="5"/>
+  <text class="val" x="459" y="291">6.67x</text>
+  <text class="dim" x="511" y="291">17.2 to 114.5 (8T)</text>
+  <text class="lbl" x="210" y="327" text-anchor="end">GATK Pair-HMM (f32[16])</text>
+  <line class="stem" x1="224" y1="323" x2="430" y2="323"/>
+  <circle class="dot-lo" cx="430" cy="323" r="5"/>
+  <text class="val" x="442" y="327">6.15x</text>
+  <text class="dim" x="494" y="327">16.4 to 100.8 (16T)</text>
+  <text class="lbl" x="210" y="363" text-anchor="end">Boys function F0..F4</text>
+  <line class="stem" x1="224" y1="359" x2="421" y2="359"/>
+  <circle class="dot-lo" cx="421" cy="359" r="5"/>
+  <text class="val" x="433" y="363">5.89x</text>
+  <text class="dim" x="485" y="363">2294.0 to 13514.2 (16T)</text>
+  <text class="lbl" x="210" y="399" text-anchor="end">PME electrostatics + LJ</text>
+  <line class="stem" x1="224" y1="395" x2="411" y2="395"/>
+  <circle class="dot-lo" cx="411" cy="395" r="5"/>
+  <text class="val" x="423" y="399">5.58x</text>
+  <text class="dim" x="475" y="399">2.2 to 12.4 (16T)</text>
+  <text class="foot" x="24" y="460">Source: bench/results.csv. Blue dots exceed 8.0x (additional SMT throughput beyond 8 physical cores).</text>
+</svg>

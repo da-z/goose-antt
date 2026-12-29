@@ -1,0 +1,10 @@
+timestamp,commit,label,cpu,benchmark,unit,threads_mt,t1_median,mt_median,c_t1_median,c_mt_median,err_metric,diagnostic
+2026-12-29T21:50:20Z,71b92e9,baseline,AMD Ryzen 7 9800X3D 8-Core Processor,dna_align:sw64,GCUPS,16,136.900,932.700,127.600,662.000,0.000000000,sw_sum=15055134
+2026-12-29T21:50:20Z,71b92e9,baseline,AMD Ryzen 7 9800X3D 8-Core Processor,dna_align:myers64x8,GCUPS,16,272.600,2644.100,318.700,2100.300,0.000000000,my_sum=201989600
+2026-12-29T21:50:20Z,71b92e9,baseline,AMD Ryzen 7 9800X3D 8-Core Processor,hodgkin_huxley,M neuron-steps/s,16,1829.100,13903.600,1710.900,11788.300,0.000000000,spikes=245760
+2026-12-29T21:50:20Z,71b92e9,baseline,AMD Ryzen 7 9800X3D 8-Core Processor,molecular_dynamics,M atom-steps/s,8,17.180,114.510,18.390,124.310,0.000024000,|p|/N=0.0000000
+2026-12-29T21:50:20Z,71b92e9,baseline,AMD Ryzen 7 9800X3D 8-Core Processor,pair_hmm,GCUPS,16,16.400,100.800,18.300,118.200,0.000000600,sum=-7897196.0
+2026-12-29T21:50:20Z,71b92e9,baseline,AMD Ryzen 7 9800X3D 8-Core Processor,quantum_chem:boys,M pts/s,16,2294.000,13514.200,2510.200,14863.400,0.000000500,boys_F0..F4
+2026-12-29T21:50:20Z,71b92e9,baseline,AMD Ryzen 7 9800X3D 8-Core Processor,quantum_chem:pbe,M pts/s,16,670.100,5535.300,712.300,5377.800,0.000000900,pbe_xc
+2026-12-29T21:50:20Z,71b92e9,baseline,AMD Ryzen 7 9800X3D 8-Core Processor,pme_electrostatics,G pairs/s,16,2.230,12.450,2.460,15.780,0.000037600,sum=1006358336.0
+2026-12-29T21:50:20Z,71b92e9,baseline,AMD Ryzen 7 9800X3D 8-Core Processor,mc_dose,M photons/s,16,17.800,224.100,10.500,98.200,0.000000000,dep_frac=0.3689

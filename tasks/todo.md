@@ -1,0 +1,38 @@
+# Goose AnTT roadmap
+
+Repository: `da-z/goose-antt`
+Current status: 12 verified examples, 129 zero-axiom AnTT contracts (`antt-core --kernel proved`), 100% native Goose verifier (`src/`, zero Python), and 7 pure-Goose AVX-512 computational science engines with automated C baselines and SVG charts (`bench/`).
+
+## Completed
+
+### Backend and Rattle parity
+
+- [x] **Core semantics (`goose_logic/`)** — Formalized `Words` (including width-aware bitwise operators), `Floats` (`f32`/`f64`, IEEE bit-casts, `f64_to_u8_wrap`), `Double3`/`Float3`, and SIMD lane vectors (`U8x16`, `U8x64`, `I16x16`, `I16x32`, `U32x16`, `I32x16`, `F32x8`, `F32x16`, `F64x8`, `U64x8`). Verified `GooseLogic.Tests.all_ok` with zero axioms and zero holes.
+- [x] **Native Goose verification toolchain (`src/` and `bin/goose-antt`)** — Ported the entire `goose-antt` verifier from Python to native Goose (arena AST, lexer, recursive-descent parser, `json::reader` manifest validator, type/model/loop/needs emitters, FFI boundary auditor, runner, CLI, and `src/tests.goose`). Byte-for-byte parity verified across all 12 examples (129 contracts) with zero Python dependencies.
+- [x] **Upstream Rattle parity examples** — Verified five packages against unmodified upstream `anthropics/rattle` specifications:
+  - `examples/ray_tracer_pure/` (12 contracts, 0 externs)
+  - `examples/ray_tracer/` (13 contracts, 27 audited externs, 5-scene geomean 4.612 s vs 4.906 s for `rust-avx512-asm`)
+  - `examples/rounding/` (13 contracts, 0 externs)
+  - `examples/chunks/` (2 contracts, 0 externs)
+  - `examples/zlib/` (10 contracts, 0 externs)
+- [x] **Agent skills (`skills/goose/`, `skills/antt/`)** — Distilled the upstream `aardappel/goose` documentation into `skills/goose/` and brought in the official Apache-2.0 AnTT proof-authoring skill from `anthropics/rattle` into `skills/antt/`.
+- [x] **Benchmark & Pareto-frontier tracker (`bench/`)** — Built `bench/main.goose` and git-tracked `bench/results.csv` to measure 1T/MT medians and accuracy metrics across all seven computational science engines and check whether code changes advance (`DOMINATES`/`PARETO`), match (`PARITY`), or regress against the Pareto frontier.
+
+### Pure-Goose AVX-512 computational science engines
+
+All seven engines use unmodified upstream Goose (`0` externs, `0` AnTT axioms), `checkfree fn` hot kernels, and `simd for` + `par for` parallelism. Peak benchmarks below are on an AMD Ryzen 7 9800X3D (8 cores / 16 threads, `GOOSE_CC=clang goose build --simd native`).
+
+- [x] **`examples/dna_align/` (13 contracts)** — 64-lane `u8[64]` 7-instruction 8-row-blocked Smith-Waterman with verified `i16[32]` overflow fallback (`953–1,102 GCUPS` 16T) and fused 2-stream `u64[8]` Myers bit-parallel edit distance with MSB sign-bit mask selection (`2,147–2,668 GCUPS` 16T).
+- [x] **`examples/hodgkin_huxley/` (14 contracts)** — Monic shared-denominator Triple-Padé Rush-Larsen Hodgkin-Huxley with 2-pack interleaved Montgomery batch inversion and verified unclamped `[0, 1]` gating (`11.65–13.24 B neuron-steps/s` 16T).
+- [x] **`examples/molecular_dynamics/` (16 contracts)** — 4×16 cluster-strip shifted-force Lennard-Jones MD with zero-sqrt bit-cast `rsqrt`, 8-slab periodic Newton's 3rd law (`slab_half_keep`), and Velocity-Verlet NVE integration (`112.0–137.9 M atom-steps/s` 8T, `dE/E = 2.4e-5`, `|p|/N < 1e-7`).
+- [x] **`examples/pair_hmm/` (10 contracts)** — GATK HaplotypeCaller `1 read × 16 haplotypes` 2-row-blocked `f32[16]` Pair-HMM Forward engine with verified `f64` underflow trigger and fallback (`103.7–117.0 GCUPS` 16T, `ref_max_err = 6e-7`).
+- [x] **`examples/quantum_chem/` (10 contracts)** — Zero-libm `f32[16]` Boys function `F_0..F_4` (`[6/6]` Padé + downward recursion + asymptotic branch, `12.35–16.52 B pts/s` 16T) and DFT PBE exchange-correlation with verified Lieb-Oxford bound (`5.48–7.26 B pts/s` 16T).
+- [x] **`examples/pme_electrostatics/` (8 contracts)** — Zero-sqrt 2-pack interleaved `f32[16]` Ewald/PME short-range electrostatics (`erfc(αr)/r`) + Lennard-Jones with 2-way Montgomery inversion and exact IEEE 754 Newton's 3rd law (`2.22 G pairs/s` 1T, `11.94–12.28 G pairs/s` 16T).
+- [x] **`examples/mc_dose/` (8 contracts)** — 16-wide SPMD lockstep Monte Carlo radiation therapy photon transport over a 64³ heterogeneous thoracic CT phantom with Woodcock delta-tracking and Klein-Nishina Compton scattering (`149.0–199.4 M photons/s` 16T, `E_err = 0.0000000`).
+
+## Backlog (ordered by priority)
+
+- [ ] **Virtual drug screening (`examples/vina_dock/`)** — AutoDock Vina steric, hydrogen-bond, and hydrophobic scoring with analytical force gradients.
+- [ ] **Liquid-biopsy ctDNA somatic variant calling (`examples/ctdna_call/`)** — Beta-Binomial and log-sum-exp likelihood sweep with verified log-probability stability.
+- [ ] **Long-read sequence alignment (`examples/wfa_align/`)** — Affine-gap Wavefront Alignment (WFA2) and minimap2-style anchor chaining DP.
+- [ ] **3D tumor microenvironment PDE (`examples/tumor_pde/`)** — Reaction-diffusion solver with verified CFL stability, mass conservation, and discrete maximum principle.
