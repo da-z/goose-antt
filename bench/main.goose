@@ -547,6 +547,14 @@ fn parse_engine_output(
         var da: u8[>..] = []; format(da, "dep_frac=", token_after(line, "dep_frac=")); set_s64(diag_a, da);
         return true;
     }
+    if pkg == "vina_dock" {
+        let gp, ok1 = parse_after(line, "ms (");
+        let er, ok2 = parse_after(line, "ref_max_err=");
+        if !(ok1 && ok2) { return false; }
+        val_a = gp; err_a = er;
+        var da: u8[>..] = []; format(da, "E=", token_after(line, "E=")); set_s64(diag_a, da);
+        return true;
+    }
     return false;
 }
 
@@ -642,6 +650,7 @@ fn benchmark_engine(
     else if spec.pkg == "quantum_chem" { unit_a = "M pts/s"; unit_b = "M pts/s"; }
     else if spec.pkg == "pme_electrostatics" { unit_a = "G pairs/s"; }
     else if spec.pkg == "mc_dose" { unit_a = "M photons/s"; }
+    else if spec.pkg == "vina_dock" { unit_a = "G pairs/s"; }
 
     var m1 = MetricResult {
         benchmark: [], unit: [], threads_mt: mt_th,
@@ -672,7 +681,7 @@ fn benchmark_engine(
 // ---------------------------------------------------------------------------
 
 fn cmd_run(only: const u8[:], n_runs: i64, do_record: bool, label: const u8[:], strict: bool) -> i64 {
-    let specs: EngineSpec[7] = [
+    let specs: EngineSpec[8] = [
         EngineSpec { pkg: "dna_align", mt_threads: 16, metric_a: "dna_align:sw64", metric_b: "dna_align:myers64x8" },
         EngineSpec { pkg: "hodgkin_huxley", mt_threads: 16, metric_a: "hodgkin_huxley", metric_b: "" },
         EngineSpec { pkg: "molecular_dynamics", mt_threads: 8, metric_a: "molecular_dynamics", metric_b: "" },
@@ -680,6 +689,7 @@ fn cmd_run(only: const u8[:], n_runs: i64, do_record: bool, label: const u8[:], 
         EngineSpec { pkg: "quantum_chem", mt_threads: 16, metric_a: "quantum_chem:boys", metric_b: "quantum_chem:pbe" },
         EngineSpec { pkg: "pme_electrostatics", mt_threads: 16, metric_a: "pme_electrostatics", metric_b: "" },
         EngineSpec { pkg: "mc_dose", mt_threads: 16, metric_a: "mc_dose", metric_b: "" },
+        EngineSpec { pkg: "vina_dock", mt_threads: 16, metric_a: "vina_dock", metric_b: "" },
     ];
 
     let cc = detect_cc();

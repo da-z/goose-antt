@@ -36,6 +36,7 @@ fn display_name(name: const u8[:]) -> const u8[:] {
     if name == "quantum_chem:pbe" { return "DFT PBE exchange-corr."; }
     if name == "pme_electrostatics" { return "PME electrostatics + LJ"; }
     if name == "mc_dose" { return "Radiotherapy MC dose"; }
+    if name == "vina_dock" { return "AutoDock Vina screening"; }
     return name;
 }
 

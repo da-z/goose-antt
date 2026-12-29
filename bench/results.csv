@@ -8,3 +8,4 @@ timestamp,commit,label,cpu,benchmark,unit,threads_mt,t1_median,mt_median,c_t1_me
 2026-12-29T21:50:20Z,71b92e9,baseline,AMD Ryzen 7 9800X3D 8-Core Processor,quantum_chem:pbe,M pts/s,16,670.100,5535.300,712.300,5377.800,0.000000900,pbe_xc
 2026-12-29T21:50:20Z,71b92e9,baseline,AMD Ryzen 7 9800X3D 8-Core Processor,pme_electrostatics,G pairs/s,16,2.230,12.450,2.460,15.780,0.000037600,sum=1006358336.0
 2026-12-29T21:50:20Z,71b92e9,baseline,AMD Ryzen 7 9800X3D 8-Core Processor,mc_dose,M photons/s,16,17.800,224.100,10.500,98.200,0.000000000,dep_frac=0.3689
+2026-12-29T22:20:46Z,2cbd8fd-dirty,baseline,AMD Ryzen 7 9800X3D 8-Core Processor,vina_dock,G pairs/s,16,1.520,13.090,1.340,9.850,0.000028800,E=479014.7

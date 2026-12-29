@@ -1,7 +1,7 @@
 # Goose AnTT roadmap
 
 Repository: `da-z/goose-antt`
-Current status: 12 verified examples, 129 zero-axiom AnTT contracts (`antt-core --kernel proved`), 100% native Goose verifier (`src/`, zero Python), and 7 pure-Goose AVX-512 computational science engines with automated C baselines and SVG charts (`bench/`).
+Current status: 13 verified examples, 137 zero-axiom AnTT contracts (`antt-core --kernel proved`), 100% native Goose verifier (`src/`, zero Python), and 8 pure-Goose AVX-512 computational science engines with automated C baselines and SVG charts (`bench/`).
 
 ## Completed
 
@@ -28,11 +28,11 @@ All seven engines use unmodified upstream Goose (`0` externs, `0` AnTT axioms), 
 - [x] **`examples/pair_hmm/` (10 contracts)** — GATK HaplotypeCaller `1 read × 16 haplotypes` 2-row-blocked `f32[16]` Pair-HMM Forward engine with verified `f64` underflow trigger and fallback (`103.7–117.0 GCUPS` 16T, `ref_max_err = 6e-7`).
 - [x] **`examples/quantum_chem/` (10 contracts)** — Zero-libm `f32[16]` Boys function `F_0..F_4` (`[6/6]` Padé + downward recursion + asymptotic branch, `12.35–16.52 B pts/s` 16T) and DFT PBE exchange-correlation with verified Lieb-Oxford bound (`5.48–7.26 B pts/s` 16T).
 - [x] **`examples/pme_electrostatics/` (8 contracts)** — Zero-sqrt 2-pack interleaved `f32[16]` Ewald/PME short-range electrostatics (`erfc(αr)/r`) + Lennard-Jones with 2-way Montgomery inversion and exact IEEE 754 Newton's 3rd law (`2.22 G pairs/s` 1T, `11.94–12.28 G pairs/s` 16T).
-- [x] **`examples/mc_dose/` (8 contracts)** — 16-wide SPMD lockstep Monte Carlo radiation therapy photon transport over a 64³ heterogeneous thoracic CT phantom with Woodcock delta-tracking and Klein-Nishina Compton scattering (`149.0–199.4 M photons/s` 16T, `E_err = 0.0000000`).
+- [x] **`examples/mc_dose/` (8 contracts)** — 16-wide SPMD lockstep Monte Carlo radiation therapy photon transport over a 64³ heterogeneous thoracic CT phantom with Woodcock delta-tracking and Klein-Nishina Compton scattering (`149.0–224.1 M photons/s` 16T, `E_err = 0.0000000`).
+- [x] **`examples/vina_dock/` (8 contracts)** — 2-ligand × 16-receptor AVX-512 AutoDock Vina virtual drug screening (gauss1, gauss2, repulsion, hydrophobic, H-bond scoring + analytical force gradients) over an L1-resident 512-atom receptor pocket (`1.52 G/s` 1T, `13.09 G pairs/s` 16T, `1.33x` vs native C, `ref_max_err = 2.9e-5`).
 
 ## Backlog (ordered by priority)
 
-- [ ] **Virtual drug screening (`examples/vina_dock/`)** — AutoDock Vina steric, hydrogen-bond, and hydrophobic scoring with analytical force gradients.
 - [ ] **Liquid-biopsy ctDNA somatic variant calling (`examples/ctdna_call/`)** — Beta-Binomial and log-sum-exp likelihood sweep with verified log-probability stability.
 - [ ] **Long-read sequence alignment (`examples/wfa_align/`)** — Affine-gap Wavefront Alignment (WFA2) and minimap2-style anchor chaining DP.
 - [ ] **3D tumor microenvironment PDE (`examples/tumor_pde/`)** — Reaction-diffusion solver with verified CFL stability, mass conservation, and discrete maximum principle.
