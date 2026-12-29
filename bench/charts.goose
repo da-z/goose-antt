@@ -45,6 +45,8 @@ fn display_name(name: const u8[:]) -> const u8[:] {
     if name == "phylo_like" { return "Pandemic Felsenstein phylo"; }
     if name == "rad_transfer" { return "Climate 2-stream radiation"; }
     if name == "ct_recon" { return "3D Cone-Beam CT FDK"; }
+    if name == "tsunami_swe" { return "Tsunami shallow-water SWE"; }
+    if name == "battery_spme" { return "Li-ion battery SPMe"; }
     return name;
 }
 

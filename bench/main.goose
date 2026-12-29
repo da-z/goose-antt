@@ -612,6 +612,22 @@ fn parse_engine_output(
         var da: u8[>..] = []; format(da, "sum=", token_after(line, "sum=")); set_s64(diag_a, da);
         return true;
     }
+    if pkg == "tsunami_swe" {
+        let gc, ok1 = parse_after(line, "ms (");
+        let er, ok2 = parse_after(line, "vol_err=");
+        if !(ok1 && ok2) { return false; }
+        val_a = gc; err_a = er;
+        var da: u8[>..] = []; format(da, "vol=", token_after(line, "vol=")); set_s64(diag_a, da);
+        return true;
+    }
+    if pkg == "battery_spme" {
+        let gs, ok1 = parse_after(line, "ms (");
+        let er, ok2 = parse_after(line, "ref_max_err=");
+        if !(ok1 && ok2) { return false; }
+        val_a = gs; err_a = er;
+        var da: u8[>..] = []; format(da, "v_avg=", token_after(line, "v_avg=")); set_s64(diag_a, da);
+        return true;
+    }
     return false;
 }
 
@@ -715,6 +731,8 @@ fn benchmark_engine(
     else if spec.pkg == "phylo_like" { unit_a = "G node-sites/s"; }
     else if spec.pkg == "rad_transfer" { unit_a = "G layer-cols/s"; }
     else if spec.pkg == "ct_recon" { unit_a = "G vox-proj/s"; }
+    else if spec.pkg == "tsunami_swe" { unit_a = "G cell-steps/s"; }
+    else if spec.pkg == "battery_spme" { unit_a = "G shell-steps/s"; }
 
     var m1 = MetricResult {
         benchmark: [], unit: [], threads_mt: mt_th,
@@ -745,7 +763,7 @@ fn benchmark_engine(
 // ---------------------------------------------------------------------------
 
 fn cmd_run(only: const u8[:], n_runs: i64, do_record: bool, label: const u8[:], strict: bool) -> i64 {
-    let specs: EngineSpec[15] = [
+    let specs: EngineSpec[17] = [
         EngineSpec { pkg: "dna_align", mt_threads: 16, metric_a: "dna_align:sw64", metric_b: "dna_align:myers64x8" },
         EngineSpec { pkg: "hodgkin_huxley", mt_threads: 16, metric_a: "hodgkin_huxley", metric_b: "" },
         EngineSpec { pkg: "molecular_dynamics", mt_threads: 8, metric_a: "molecular_dynamics", metric_b: "" },
@@ -761,6 +779,8 @@ fn cmd_run(only: const u8[:], n_runs: i64, do_record: bool, label: const u8[:], 
         EngineSpec { pkg: "phylo_like", mt_threads: 16, metric_a: "phylo_like", metric_b: "" },
         EngineSpec { pkg: "rad_transfer", mt_threads: 16, metric_a: "rad_transfer", metric_b: "" },
         EngineSpec { pkg: "ct_recon", mt_threads: 16, metric_a: "ct_recon", metric_b: "" },
+        EngineSpec { pkg: "tsunami_swe", mt_threads: 16, metric_a: "tsunami_swe", metric_b: "" },
+        EngineSpec { pkg: "battery_spme", mt_threads: 16, metric_a: "battery_spme", metric_b: "" },
     ];
 
     let cc = detect_cc();
