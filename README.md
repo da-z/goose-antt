@@ -137,6 +137,13 @@ done
 
 Set `GOOSE_ANTT_ROOT` if invoking `bin/goose-antt` from a moved checkout. Remove generated verification caches with `rm -rf examples/*/.goose-antt`.
 
+Run the built-in spec bug-finder (static spec linter, 4,096-sample IEEE 754 boundary fuzzer, and AnTT mutation fuzzer) on any package to catch weak postconditions, vacuous preconditions, unconstrained parameters, or uncoupled hot loops:
+
+```sh
+./bin/goose-antt fuzz examples/rad_transfer --max-mutants 16
+./bin/goose-antt fuzz examples/ct_recon --max-mutants 16
+```
+
 ## Building and running examples
 
 Build any example with `goose build --simd native` (using `GOOSE_CC=clang`):

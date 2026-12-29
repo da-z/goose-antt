@@ -16,6 +16,7 @@ Current status: 20 verified examples, 193 zero-axiom AnTT contracts (`antt-core 
   - `examples/chunks/` (2 contracts, 0 externs)
   - `examples/zlib/` (10 contracts, 0 externs)
 - [x] **Agent skills (`skills/goose/`, `skills/antt/`)** — Distilled the upstream `aardappel/goose` documentation into `skills/goose/` and brought in the official Apache-2.0 AnTT proof-authoring skill from `anthropics/rattle` into `skills/antt/`.
+- [x] **Spec bug-finder & mutation fuzzer (`src/fuzz.goose`, `goose-antt fuzz`, `audit`)** — Added static spec linting (unconstrained parameters, bare `IsFinite result`, hot-loop call-site coupling), 4,096-sample IEEE 754 boundary fuzzing, and AnTT mutation fuzzing (`64/64` mutants killed, `0` survived across `rad_transfer`, `ct_recon`, `fusion_pic`, `phylo_like`).
 - [x] **Benchmark & Pareto-frontier tracker (`bench/`)** — Built `bench/main.goose` and git-tracked `bench/results.csv` to measure 1T/MT medians and accuracy metrics across all fifteen computational science engines and check whether code changes advance (`DOMINATES`/`PARETO`), match (`PARITY`), or regress against the Pareto frontier.
 
 ### Pure-Goose AVX-512 computational science engines

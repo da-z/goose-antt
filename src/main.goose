@@ -2,9 +2,11 @@
 
 import std;
 import os;
+import manifest;
 import runner;
+import fuzz;
 
-const USAGE = "usage:\n  goose-antt emit <pkg-dir>\n  goose-antt verify <pkg-dir> [--no-cache] [--core|--no-core]\n  goose-antt audit <pkg-dir>\n  goose-antt --help\n";
+const USAGE = "usage:\n  goose-antt emit <pkg-dir>\n  goose-antt verify <pkg-dir> [--no-cache] [--core|--no-core]\n  goose-antt audit <pkg-dir>\n  goose-antt fuzz <pkg-dir> [--max-mutants N]\n  goose-antt --help\n";
 
 fn main() {
     let av = args();
@@ -38,6 +40,59 @@ fn main() {
             audit_package(av[2], report, err)
         };
         if !ok {
+            var msg: u8[>..] = [];
+            format(msg, "goose-antt: ", err, "\n");
+            write_stderr(msg);
+            exit(1);
+        }
+        if cmd == "audit" {
+            var pkg_abs: u8[>..] = [];
+            var m = ProjectManifest {};
+            var lerr: u8[>..] = [];
+            if resolve_abs_dir(av[2], pkg_abs, lerr) && load_manifest_file(pkg_abs, m, lerr) {
+                var lint_out: u8[>..] = [];
+                var warns: i64 = 0;
+                let _ = lint_package_specs(pkg_abs, m, lint_out, warns);
+                format(report, "spec warnings: ", warns, "\n");
+                format(report, lint_out);
+            }
+        }
+        write_stdout(report);
+        return;
+    }
+
+    if cmd == "fuzz" {
+        var pkg: u8[>..] = [];
+        var max_mutants: i64 = 24;
+        var i: i64 = 2;
+        while i < av.len {
+            let a = av[i];
+            if a == "--help" || a == "-h" {
+                write_stdout(USAGE);
+                return;
+            } else if a == "--max-mutants" && i + 1 < av.len {
+                let n, ok = parse_int(av[i + 1]);
+                if ok && n >= 0 { max_mutants = n; }
+                i += 2;
+                continue;
+            } else if starts_with(a, "-") {
+                var msg: u8[>..] = [];
+                format(msg, "goose-antt: unknown option '", a, "'\n");
+                write_stderr(msg);
+                exit(2);
+            } else if pkg.len == 0 {
+                format(pkg, a);
+            } else {
+                write_stderr("goose-antt: fuzz expects one package directory\n");
+                exit(2);
+            }
+            i += 1;
+        }
+        if pkg.len == 0 {
+            write_stderr("goose-antt: fuzz expects a package directory\n");
+            exit(2);
+        }
+        if !fuzz_package(pkg, max_mutants, report, err) {
             var msg: u8[>..] = [];
             format(msg, "goose-antt: ", err, "\n");
             write_stderr(msg);
