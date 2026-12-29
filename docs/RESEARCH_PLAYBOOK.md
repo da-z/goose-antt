@@ -15,7 +15,7 @@ Identify high-impact computational problems in science, medicine, clean energy, 
 
 ## High-Impact Problem Backlog (Ordered by Humanitarian Benefit)
 
-Completed pure-Goose AVX-512 computational science engines live under `examples/` and are tracked in `tasks/todo.md`. Next target domains:
+Completed pure-Goose AVX-512 computational science engines live under `examples/` and are tracked in `tasks/TODO.md`. Next target domains:
 
 1. **Earthquake early warning (`examples/seismic_fdtd/`)**: 3D Virieux velocity-stress staggered-grid elastic wave propagation (SPECFEM3D / SeisSol). Core invariants include 3D elastic CFL stability, symmetric stress-tensor updates, PML absorbing-boundary attenuation bounds, and discrete energy stability.
 2. **Cardiac arrhythmia and defibrillation (`examples/cardiac_mono/`)**: 3D monodomain cardiac tissue electrophysiology (ten Tusscher–Panfilov / Aliev–Panfilov reaction-diffusion). Core invariants include transmembrane potential envelope bounds, recovery-gate `[0, 1]` invariance, and anisotropic diffusive flux conservation.

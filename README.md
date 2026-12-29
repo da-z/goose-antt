@@ -17,7 +17,7 @@ Measured on an AMD Ryzen 7 9800X3D (8 physical Zen 5 cores, 16 threads) built wi
 
 ![Multi-Core Speedup in Pure Goose](bench/charts/scaling_1t_vs_mt.svg)
 
-| Example | Workload | Verified pure Goose | Hand-written AVX-512 C (`-O3`, FMA) | Verified properties (zero axioms) |
+| Example | Workload | Verified pure Goose | Same-algorithm C11 (`-O3`, FMA) | Verified properties (zero axioms) |
 | --- | --- | ---: | ---: | --- |
 | `examples/dna_align/` (`sw64`) | 131,072 read pairs, 256×256 Smith-Waterman (`u8[64]` + `i16[32]` fallback) | 953 to 1,102 GCUPS (16 threads; 136.7 GCUPS on 1 thread) | 837 to 985 GCUPS (16 threads) | 64-lane `u8` (7-insn cell, 8-row blocking) and 32-lane `i16` SIMD-to-scalar DP equivalence, overflow-free `u8` condition and `i16` fallback soundness, `par for` `revcomp` involution |
 | `examples/dna_align/` (`myers64x8`) | 1,048,576 alignments, 64×256 Myers bit-parallel (`u64[8]`, 2-stream) | 2,147 to 2,668 GCUPS (16 threads; 273.5 GCUPS on 1 thread) | 2,163 to 2,173 GCUPS (16 threads, `vpternlogq`) | Myers (1999) Theorem 1 across all 8×64 lanes (`myers_advance8` fused single-loop), MSB sign-bit DNA mask selection (`myers_eq_select8`), `pv & mv == 0` invariance, exact row-63 score update |
@@ -97,7 +97,7 @@ Embree 4 builds BVHs 3 to 3.7× faster (`178` to `386 ms` compared to `534` to `
 | `renders/` | Compact 1280×720 JPEG renders of the five Rattle scenes produced by `examples/ray_tracer/` |
 | `skills/antt/` | Official AnTT proof-authoring skill from `anthropics/rattle` (`SKILL.md`, Apache-2.0) |
 | `skills/goose/` | Distilled Goose language reference, standard library map, and SIMD/parallel/BCE playbook (`SKILL.md`, `references/stdlib.md`, `references/spec_and_idioms.md`) |
-| `tasks/todo.md` | Development log, benchmark history, and prioritized computational science roadmap |
+| `tasks/TODO.md` | Development log, benchmark history, and prioritized computational science roadmap |
 
 ## Setup
 
