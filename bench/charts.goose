@@ -37,6 +37,10 @@ fn display_name(name: const u8[:]) -> const u8[:] {
     if name == "pme_electrostatics" { return "PME electrostatics + LJ"; }
     if name == "mc_dose" { return "Radiotherapy MC dose"; }
     if name == "vina_dock" { return "AutoDock Vina screening"; }
+    if name == "ctdna_call" { return "Liquid-biopsy ctDNA caller"; }
+    if name == "wfa_align:wfa2" { return "Long-read WFA2 affine-gap"; }
+    if name == "wfa_align:chain" { return "Minimap2 anchor chaining"; }
+    if name == "tumor_pde" { return "3D tumor reaction-diffusion"; }
     return name;
 }
 

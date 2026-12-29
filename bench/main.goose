@@ -555,6 +555,31 @@ fn parse_engine_output(
         var da: u8[>..] = []; format(da, "E=", token_after(line, "E=")); set_s64(diag_a, da);
         return true;
     }
+    if pkg == "ctdna_call" {
+        let me, ok1 = parse_after(line, "ms (");
+        let er, ok2 = parse_after(line, "ref_max_rel=");
+        if !(ok1 && ok2) { return false; }
+        val_a = me; err_a = er;
+        var da: u8[>..] = []; format(da, "calls=", token_after(line, "calls=")); set_s64(diag_a, da);
+        return true;
+    }
+    if pkg == "wfa_align" {
+        let wf, ok1 = parse_after2(line, "wfa2:", "ms (");
+        let ch, ok2 = parse_after2(line, "chain:", "ms (");
+        if !(ok1 && ok2) { return false; }
+        val_a = wf; val_b = ch;
+        var da: u8[>..] = []; format(da, "wfa_sum=", token_after(line, "wfa_sum=")); set_s64(diag_a, da);
+        var db: u8[>..] = []; format(db, "chn_sum=", token_after(line, "chn_sum=")); set_s64(diag_b, db);
+        return true;
+    }
+    if pkg == "tumor_pde" {
+        let gv, ok1 = parse_after(line, "ms (");
+        let er, ok2 = parse_after(line, "mass_err=");
+        if !(ok1 && ok2) { return false; }
+        val_a = gv; err_a = er;
+        var da: u8[>..] = []; format(da, "mass=", token_after(line, "tumor_mass=")); set_s64(diag_a, da);
+        return true;
+    }
     return false;
 }
 
@@ -651,6 +676,9 @@ fn benchmark_engine(
     else if spec.pkg == "pme_electrostatics" { unit_a = "G pairs/s"; }
     else if spec.pkg == "mc_dose" { unit_a = "M photons/s"; }
     else if spec.pkg == "vina_dock" { unit_a = "G pairs/s"; }
+    else if spec.pkg == "ctdna_call" { unit_a = "M evals/s"; }
+    else if spec.pkg == "wfa_align" { unit_a = "K reads/s"; unit_b = "M anchors/s"; }
+    else if spec.pkg == "tumor_pde" { unit_a = "G vox-steps/s"; }
 
     var m1 = MetricResult {
         benchmark: [], unit: [], threads_mt: mt_th,
@@ -681,7 +709,7 @@ fn benchmark_engine(
 // ---------------------------------------------------------------------------
 
 fn cmd_run(only: const u8[:], n_runs: i64, do_record: bool, label: const u8[:], strict: bool) -> i64 {
-    let specs: EngineSpec[8] = [
+    let specs: EngineSpec[11] = [
         EngineSpec { pkg: "dna_align", mt_threads: 16, metric_a: "dna_align:sw64", metric_b: "dna_align:myers64x8" },
         EngineSpec { pkg: "hodgkin_huxley", mt_threads: 16, metric_a: "hodgkin_huxley", metric_b: "" },
         EngineSpec { pkg: "molecular_dynamics", mt_threads: 8, metric_a: "molecular_dynamics", metric_b: "" },
@@ -690,6 +718,9 @@ fn cmd_run(only: const u8[:], n_runs: i64, do_record: bool, label: const u8[:], 
         EngineSpec { pkg: "pme_electrostatics", mt_threads: 16, metric_a: "pme_electrostatics", metric_b: "" },
         EngineSpec { pkg: "mc_dose", mt_threads: 16, metric_a: "mc_dose", metric_b: "" },
         EngineSpec { pkg: "vina_dock", mt_threads: 16, metric_a: "vina_dock", metric_b: "" },
+        EngineSpec { pkg: "ctdna_call", mt_threads: 16, metric_a: "ctdna_call", metric_b: "" },
+        EngineSpec { pkg: "wfa_align", mt_threads: 16, metric_a: "wfa_align:wfa2", metric_b: "wfa_align:chain" },
+        EngineSpec { pkg: "tumor_pde", mt_threads: 16, metric_a: "tumor_pde", metric_b: "" },
     ];
 
     let cc = detect_cc();
