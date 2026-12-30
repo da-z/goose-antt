@@ -759,6 +759,14 @@ fn parse_engine_output(
         var da: u8[>..] = []; format(da, "w2_sum=", token_after(line, "w2_sum=")); set_s64(diag_a, da);
         return true;
     }
+    if pkg == "ssm_hyena" {
+        let gf, ok1 = parse_after(line, "throughput=");
+        let er, ok2 = parse_after(line, "max_err=");
+        if !(ok1 && ok2) { return false; }
+        val_a = gf; err_a = er;
+        var da: u8[>..] = []; format(da, "y_l2=", token_after(line, "y_l2=")); set_s64(diag_a, da);
+        return true;
+    }
     return false;
 }
 
@@ -881,6 +889,7 @@ fn benchmark_engine(
     else if spec.pkg == "lowrank_evo" { unit_a = "G eff-FLOP/s"; }
     else if spec.pkg == "climate_gcm" { unit_a = "G eff-cell-stages/s"; }
     else if spec.pkg == "sinkhorn_ot" { unit_a = "G eff-FLOP/s"; }
+    else if spec.pkg == "ssm_hyena" { unit_a = "G eff-FLOP/s"; }
 
     var m1 = MetricResult {
         benchmark: [], unit: [], threads_mt: mt_th,
@@ -911,7 +920,7 @@ fn benchmark_engine(
 // ---------------------------------------------------------------------------
 
 fn cmd_run(only: const u8[:], n_runs: i64, do_record: bool, label: const u8[:], strict: bool) -> i64 {
-    let specs: EngineSpec[34] = [
+    let specs: EngineSpec[35] = [
         EngineSpec { pkg: "dna_align", mt_threads: 16, metric_a: "dna_align:sw64", metric_b: "dna_align:myers64x8" },
         EngineSpec { pkg: "hodgkin_huxley", mt_threads: 16, metric_a: "hodgkin_huxley", metric_b: "" },
         EngineSpec { pkg: "molecular_dynamics", mt_threads: 8, metric_a: "molecular_dynamics", metric_b: "" },
@@ -946,6 +955,7 @@ fn cmd_run(only: const u8[:], n_runs: i64, do_record: bool, label: const u8[:], 
         EngineSpec { pkg: "lowrank_evo", mt_threads: 16, metric_a: "lowrank_evo", metric_b: "" },
         EngineSpec { pkg: "climate_gcm", mt_threads: 16, metric_a: "climate_gcm", metric_b: "" },
         EngineSpec { pkg: "sinkhorn_ot", mt_threads: 16, metric_a: "sinkhorn_ot", metric_b: "" },
+        EngineSpec { pkg: "ssm_hyena", mt_threads: 16, metric_a: "ssm_hyena", metric_b: "" },
     ];
 
     let cc = detect_cc();
