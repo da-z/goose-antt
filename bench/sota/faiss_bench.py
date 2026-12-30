@@ -3,7 +3,8 @@
 Measures:
   1. faiss.IndexFlatL2 (exact 128-D L2 via AVX-512 / BLAS)
   2. faiss.IndexPQFastScan(128, 16, 4) (Meta's production 4-bit SIMD FastScan PQ)
-  3. faiss.IndexHNSWFlat(128, 32) (production graph ANN)
+  3. faiss.IndexIVFPQFastScan(256, 16, 4, nprobe=4) (Meta's production coarse-to-fine IVF-PQ FastScan)
+  4. faiss.IndexHNSWFlat(128, 32) (production graph ANN)
 on Q = 2,048 queries x N = 65,536 database vectors in D = 128 dimensions (34.36B eq FLOPs).
 """
 import time
@@ -59,7 +60,16 @@ def main():
     bench_index("IndexPQFastScan(16x4)", pqfs, queries, ref_I, 1, n_reps=4)
     bench_index("IndexPQFastScan(16x4)", pqfs, queries, ref_I, 16, n_reps=8)
 
-    # 3. IndexHNSWFlat(128, 32) — production graph ANN (efSearch=64)
+    # 3. IndexIVFPQFastScan(256, 16, 4) — Meta's production IVF256 + 4-bit AVX-512 FastScan PQ
+    quantizer = faiss.IndexFlatL2(DIM)
+    ivfpq = faiss.IndexIVFPQFastScan(quantizer, DIM, 256, 16, 4)
+    ivfpq.train(db)
+    ivfpq.add(db)
+    ivfpq.nprobe = 4
+    bench_index("IndexIVFPQFastScan(p4)", ivfpq, queries, ref_I, 1, n_reps=8)
+    bench_index("IndexIVFPQFastScan(p4)", ivfpq, queries, ref_I, 16, n_reps=16)
+
+    # 4. IndexHNSWFlat(128, 32) — production graph ANN (efSearch=64)
     hnsw = faiss.IndexHNSWFlat(DIM, 32)
     hnsw.hnsw.efConstruction = 64
     hnsw.hnsw.efSearch = 64

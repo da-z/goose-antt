@@ -87,22 +87,40 @@ fn write_throughput_vs_c_svg(path: const u8[:], rows: const PlotRow[:], cpu: con
     }
     let order = sort_desc_indices(deltas);
 
-    let hi_pct: f64 = (((max_pos / 25.0) as i64) + 1) * 25.0;
+    let use_log = max_pos > 400.0;
+    var max_ratio: f64 = 1.5;
+    for r in rows {
+        let rt = if r.c_mt_median > 0.0 { r.mt_median / r.c_mt_median } else { 1.0 };
+        if rt > max_ratio { max_ratio = rt; }
+    }
     let lo_pct: f64 = -(((((-min_neg) / 25.0) as i64) + 1) * 25.0);
+    let hi_pct: f64 = (((max_pos / 25.0) as i64) + 1) * 25.0;
     let span: f64 = hi_pct - lo_pct;
 
-    let w: i64 = 920;
+    let lo_log: f64 = if min_neg < -1.0 { -0.25 } else { -0.08 };
+    let hi_log: f64 = if max_ratio > 300.0 { 3.15 } else if max_ratio > 100.0 { 2.55 } else { 2.05 };
+    let log_span: f64 = hi_log - lo_log;
+
+    let w: i64 = 960;
     let row_h: i64 = 36;
     let top_y: i64 = 96;
     let h: i64 = top_y + rows.len * row_h + 54;
     let chart_x: i64 = 224;
     let chart_w: i64 = 520;
-    let zero_x: i64 = chart_x + (((0.0 - lo_pct) / span) * chart_w) as i64;
+    let zero_x: i64 = if use_log {
+        chart_x + (((0.0 - lo_log) / log_span) * chart_w) as i64
+    } else {
+        chart_x + (((0.0 - lo_pct) / span) * chart_w) as i64
+    };
     let chart_bottom = top_y + rows.len * row_h - 4;
 
     var out: u8[>..] = [];
     var sub: u8[>..] = [];
-    format(sub, "Multi-thread throughput margin vs hand-written C (-O3 -march=native -ffp-contract=fast) on ", cpu);
+    if use_log {
+        format(sub, "Multi-thread speedup vs hand-written C (-O3 -march=native -ffp-contract=fast, log scale) on ", cpu);
+    } else {
+        format(sub, "Multi-thread throughput margin vs hand-written C (-O3 -march=native -ffp-contract=fast) on ", cpu);
+    }
 
     var hv: TmplVar[>..] = [];
     tmpl_bind_i64(hv, "w", w);
@@ -111,43 +129,82 @@ fn write_throughput_vs_c_svg(path: const u8[:], rows: const PlotRow[:], cpu: con
     tmpl_bind(hv, "subtitle", sub);
     tmpl_render(out, TMPL_HEADER, hv);
 
-    var tk: f64 = lo_pct;
-    while tk <= hi_pct + 0.1 {
-        let gx = chart_x + (((tk - lo_pct) / span) * chart_w) as i64;
-        var lbl: u8[>..] = [];
-        if tk > 0.5 { lbl.push('+'); }
-        format(lbl, tk as i64, "%");
-        var gv: TmplVar[>..] = [];
-        tmpl_bind(gv, "cls", if abs(tk) < 0.5 { "ref" } else { "grid" });
-        tmpl_bind_i64(gv, "x", gx);
-        tmpl_bind_i64(gv, "y1", top_y - 10);
-        tmpl_bind_i64(gv, "y2", chart_bottom);
-        tmpl_bind_i64(gv, "label_y", chart_bottom + 18);
-        tmpl_bind(gv, "label", lbl);
-        tmpl_render(out, TMPL_GRID, gv);
-        tk += 25.0;
+    if use_log {
+        let log_ticks: f64[8] = [1.0, 2.0, 5.0, 10.0, 30.0, 100.0, 300.0, 1000.0];
+        for ti in 0..8 {
+            let rv = log_ticks[ti];
+            let lv = log(rv) / log(10.0);
+            if lv >= lo_log && lv <= hi_log + 0.01 {
+                let gx = chart_x + (((lv - lo_log) / log_span) * chart_w) as i64;
+                var lbl: u8[>..] = [];
+                format(lbl, rv as i64, "x");
+                var gv: TmplVar[>..] = [];
+                tmpl_bind(gv, "cls", if ti == 0 { "ref" } else { "grid" });
+                tmpl_bind_i64(gv, "x", gx);
+                tmpl_bind_i64(gv, "y1", top_y - 10);
+                tmpl_bind_i64(gv, "y2", chart_bottom);
+                tmpl_bind_i64(gv, "label_y", chart_bottom + 18);
+                tmpl_bind(gv, "label", lbl);
+                tmpl_render(out, TMPL_GRID, gv);
+            }
+        }
+    } else {
+        var tk: f64 = lo_pct;
+        while tk <= hi_pct + 0.1 {
+            let gx = chart_x + (((tk - lo_pct) / span) * chart_w) as i64;
+            var lbl: u8[>..] = [];
+            if tk > 0.5 { lbl.push('+'); }
+            format(lbl, tk as i64, "%");
+            var gv: TmplVar[>..] = [];
+            tmpl_bind(gv, "cls", if abs(tk) < 0.5 { "ref" } else { "grid" });
+            tmpl_bind_i64(gv, "x", gx);
+            tmpl_bind_i64(gv, "y1", top_y - 10);
+            tmpl_bind_i64(gv, "y2", chart_bottom);
+            tmpl_bind_i64(gv, "label_y", chart_bottom + 18);
+            tmpl_bind(gv, "label", lbl);
+            tmpl_render(out, TMPL_GRID, gv);
+            tk += 25.0;
+        }
     }
 
     var rl: TmplVar[>..] = [];
     tmpl_bind_i64(rl, "x", zero_x);
     tmpl_bind_i64(rl, "y", top_y - 16);
-    tmpl_bind(rl, "label", "C baseline (0%)");
+    tmpl_bind(rl, "label", if use_log { "C baseline (1x)" } else { "C baseline (0%)" });
     tmpl_render(out, TMPL_REF_LBL, rl);
 
     for k in 0..order.len {
         let r = rows[order[k]];
         let d = deltas[order[k]];
+        let ratio = if r.c_mt_median > 0.0 { r.mt_median / r.c_mt_median } else { 1.0 };
         let y = top_y + k * row_h;
-        let x_val = chart_x + (((d - lo_pct) / span) * chart_w) as i64;
+        let x_val = if use_log {
+            let cl_r = if ratio < 0.5 { 0.5 } else { ratio };
+            let lv = log(cl_r) / log(10.0);
+            chart_x + (((lv - lo_log) / log_span) * chart_w) as i64
+        } else {
+            chart_x + (((d - lo_pct) / span) * chart_w) as i64
+        };
         let pos = d >= 0.0;
         let bw = max(if pos { x_val - zero_x } else { zero_x - x_val }, 2);
         let bar_x = if pos { zero_x } else { zero_x - bw };
         let val_x = if pos { zero_x + bw + 8 } else { zero_x + 8 };
 
         var pct_s: u8[>..] = [];
-        if pos { pct_s.push('+'); }
-        format_flt(pct_s, d, 0);
-        pct_s.push('%');
+        if use_log {
+            if ratio >= 100.0 {
+                format_flt(pct_s, ratio, 0);
+            } else if ratio >= 10.0 {
+                format_flt(pct_s, ratio, 1);
+            } else {
+                format_flt(pct_s, ratio, 2);
+            }
+            pct_s.push('x');
+        } else {
+            if pos { pct_s.push('+'); }
+            format_flt(pct_s, d, 0);
+            pct_s.push('%');
+        }
 
         var raw_s: u8[>..] = [];
         format_flt(raw_s, r.mt_median, 1);
@@ -164,7 +221,7 @@ fn write_throughput_vs_c_svg(path: const u8[:], rows: const PlotRow[:], cpu: con
         tmpl_bind(rv, "val_cls", if pos { "val" } else { "val-neg" });
         tmpl_bind_i64(rv, "val_x", val_x);
         tmpl_bind(rv, "pct", pct_s);
-        tmpl_bind_i64(rv, "dim_x", val_x + 48);
+        tmpl_bind_i64(rv, "dim_x", val_x + 56);
         tmpl_bind(rv, "raw", raw_s);
         tmpl_render(out, TMPL_DIV_ROW, rv);
     }

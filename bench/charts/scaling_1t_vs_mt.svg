@@ -100,56 +100,56 @@
   <circle class="dot-hi" cx="476" cy="467" r="5"/>
   <text class="val" x="488" y="471">8.61x</text>
   <text class="dim" x="540" y="471">1.5 to 13.1 (16T)</text>
-  <text class="lbl" x="210" y="507" text-anchor="end">Smith-Waterman (u8[64])</text>
-  <line class="stem-hi" x1="224" y1="503" x2="473" y2="503"/>
-  <circle class="dot-hi" cx="473" cy="503" r="5"/>
-  <text class="val" x="485" y="507">8.50x</text>
-  <text class="dim" x="537" y="507">137.1 to 1164.8 (16T)</text>
-  <text class="lbl" x="210" y="543" text-anchor="end">cryo_em</text>
-  <line class="stem-hi" x1="224" y1="539" x2="471" y2="539"/>
-  <circle class="dot-hi" cx="471" cy="539" r="5"/>
-  <text class="val" x="483" y="543">8.42x</text>
-  <text class="dim" x="535" y="543">32.3 to 271.8 (16T)</text>
-  <text class="lbl" x="210" y="579" text-anchor="end">Pandemic Felsenstein phylo</text>
-  <line class="stem-hi" x1="224" y1="575" x2="464" y2="575"/>
-  <circle class="dot-hi" cx="464" cy="575" r="5"/>
-  <text class="val" x="476" y="579">8.19x</text>
-  <text class="dim" x="528" y="579">2.3 to 18.7 (16T)</text>
-  <text class="lbl" x="210" y="615" text-anchor="end">3D tumor reaction-diffusion</text>
-  <line class="stem-hi" x1="224" y1="611" x2="459" y2="611"/>
-  <circle class="dot-hi" cx="459" cy="611" r="5"/>
-  <text class="val" x="471" y="615">8.03x</text>
-  <text class="dim" x="523" y="615">1.2 to 9.6 (16T)</text>
-  <text class="lbl" x="210" y="651" text-anchor="end">cryo_bnb</text>
+  <text class="lbl" x="210" y="507" text-anchor="end">pq_ann</text>
+  <line class="stem-hi" x1="224" y1="503" x2="475" y2="503"/>
+  <circle class="dot-hi" cx="475" cy="503" r="5"/>
+  <text class="val" x="487" y="507">8.57x</text>
+  <text class="dim" x="539" y="507">7268.4 to 62258.3 (16T)</text>
+  <text class="lbl" x="210" y="543" text-anchor="end">Smith-Waterman (u8[64])</text>
+  <line class="stem-hi" x1="224" y1="539" x2="473" y2="539"/>
+  <circle class="dot-hi" cx="473" cy="539" r="5"/>
+  <text class="val" x="485" y="543">8.50x</text>
+  <text class="dim" x="537" y="543">137.1 to 1164.8 (16T)</text>
+  <text class="lbl" x="210" y="579" text-anchor="end">cryo_em</text>
+  <line class="stem-hi" x1="224" y1="575" x2="471" y2="575"/>
+  <circle class="dot-hi" cx="471" cy="575" r="5"/>
+  <text class="val" x="483" y="579">8.42x</text>
+  <text class="dim" x="535" y="579">32.3 to 271.8 (16T)</text>
+  <text class="lbl" x="210" y="615" text-anchor="end">Pandemic Felsenstein phylo</text>
+  <line class="stem-hi" x1="224" y1="611" x2="464" y2="611"/>
+  <circle class="dot-hi" cx="464" cy="611" r="5"/>
+  <text class="val" x="476" y="615">8.19x</text>
+  <text class="dim" x="528" y="615">2.3 to 18.7 (16T)</text>
+  <text class="lbl" x="210" y="651" text-anchor="end">3D tumor reaction-diffusion</text>
   <line class="stem-hi" x1="224" y1="647" x2="459" y2="647"/>
   <circle class="dot-hi" cx="459" cy="647" r="5"/>
   <text class="val" x="471" y="651">8.03x</text>
-  <text class="dim" x="523" y="651">463.3 to 3717.9 (16T)</text>
-  <text class="lbl" x="210" y="687" text-anchor="end">Molecular dynamics LJ (8T)</text>
-  <line class="stem" x1="224" y1="683" x2="458" y2="683"/>
-  <circle class="dot-lo" cx="458" cy="683" r="5"/>
-  <text class="val" x="470" y="687">7.99x</text>
-  <text class="dim" x="522" y="687">17.8 to 142.0 (8T)</text>
-  <text class="lbl" x="210" y="723" text-anchor="end">Boys function F0..F4</text>
-  <line class="stem" x1="224" y1="719" x2="457" y2="719"/>
-  <circle class="dot-lo" cx="457" cy="719" r="5"/>
-  <text class="val" x="469" y="723">7.96x</text>
-  <text class="dim" x="521" y="723">2410.3 to 19175.4 (16T)</text>
-  <text class="lbl" x="210" y="759" text-anchor="end">Long-read WFA2 affine-gap</text>
-  <line class="stem" x1="224" y1="755" x2="452" y2="755"/>
-  <circle class="dot-lo" cx="452" cy="755" r="5"/>
-  <text class="val" x="464" y="759">7.78x</text>
-  <text class="dim" x="516" y="759">652.0 to 5074.8 (16T)</text>
-  <text class="lbl" x="210" y="795" text-anchor="end">Hodgkin-Huxley (f32[16])</text>
-  <line class="stem" x1="224" y1="791" x2="447" y2="791"/>
-  <circle class="dot-lo" cx="447" cy="791" r="5"/>
-  <text class="val" x="459" y="795">7.60x</text>
-  <text class="dim" x="511" y="795">1829.1 to 13903.6 (16T)</text>
-  <text class="lbl" x="210" y="831" text-anchor="end">pq_ann</text>
+  <text class="dim" x="523" y="651">1.2 to 9.6 (16T)</text>
+  <text class="lbl" x="210" y="687" text-anchor="end">cryo_bnb</text>
+  <line class="stem-hi" x1="224" y1="683" x2="459" y2="683"/>
+  <circle class="dot-hi" cx="459" cy="683" r="5"/>
+  <text class="val" x="471" y="687">8.03x</text>
+  <text class="dim" x="523" y="687">463.3 to 3717.9 (16T)</text>
+  <text class="lbl" x="210" y="723" text-anchor="end">Molecular dynamics LJ (8T)</text>
+  <line class="stem" x1="224" y1="719" x2="458" y2="719"/>
+  <circle class="dot-lo" cx="458" cy="719" r="5"/>
+  <text class="val" x="470" y="723">7.99x</text>
+  <text class="dim" x="522" y="723">17.8 to 142.0 (8T)</text>
+  <text class="lbl" x="210" y="759" text-anchor="end">Boys function F0..F4</text>
+  <line class="stem" x1="224" y1="755" x2="457" y2="755"/>
+  <circle class="dot-lo" cx="457" cy="755" r="5"/>
+  <text class="val" x="469" y="759">7.96x</text>
+  <text class="dim" x="521" y="759">2410.3 to 19175.4 (16T)</text>
+  <text class="lbl" x="210" y="795" text-anchor="end">Long-read WFA2 affine-gap</text>
+  <line class="stem" x1="224" y1="791" x2="452" y2="791"/>
+  <circle class="dot-lo" cx="452" cy="791" r="5"/>
+  <text class="val" x="464" y="795">7.78x</text>
+  <text class="dim" x="516" y="795">652.0 to 5074.8 (16T)</text>
+  <text class="lbl" x="210" y="831" text-anchor="end">Hodgkin-Huxley (f32[16])</text>
   <line class="stem" x1="224" y1="827" x2="447" y2="827"/>
   <circle class="dot-lo" cx="447" cy="827" r="5"/>
   <text class="val" x="459" y="831">7.60x</text>
-  <text class="dim" x="511" y="831">74.7 to 567.9 (16T)</text>
+  <text class="dim" x="511" y="831">1829.1 to 13903.6 (16T)</text>
   <text class="lbl" x="210" y="867" text-anchor="end">protein_evo</text>
   <line class="stem" x1="224" y1="863" x2="446" y2="863"/>
   <circle class="dot-lo" cx="446" cy="863" r="5"/>

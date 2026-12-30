@@ -71,3 +71,4 @@ timestamp,commit,label,cpu,benchmark,unit,threads_mt,t1_median,mt_median,c_t1_me
 2026-12-30T08:26:44Z,14cd64f-dirty,cheb-k84,AMD Ryzen 7 9800X3D 8-Core Processor,cheb_quantum,G eff-site-stages/s,16,10.581,54.464,2.643,12.161,0.000000195,mean_x=187.07175768151373
 2026-12-30T08:35:57Z,4225c74-dirty,pq16x4-cert,AMD Ryzen 7 9800X3D 8-Core Processor,pq_ann,G eff-FLOP/s,16,74.729,567.942,8.350,61.847,0.000000000,idx_sum=65957811
 2026-12-30T08:49:20Z,8a123aa-dirty,r2c-radix4-beats-fftw3,AMD Ryzen 7 9800X3D 8-Core Processor,ssm_hyena,G eff-FLOP/s,8,2658.265,14560.299,88.009,632.141,0.000000000,y_l2=1.3082857266638321
+2026-12-30T09:10:47Z,daee058-dirty,ivf256-pq16x4-beats-faiss,AMD Ryzen 7 9800X3D 8-Core Processor,pq_ann,G eff-FLOP/s,16,7268.433,62258.274,8.348,61.695,0.000000000,idx_sum=65957811
