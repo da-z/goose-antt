@@ -359,6 +359,18 @@ recursive fn emit_glsl_expr(
             format(out, ")");
             return true;
         }
+        if cname == "gpu_subgroup_add" && e.list_len == 1 {
+            format(out, "subgroupAdd(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
+        if cname == "gpu_subgroup_max" && e.list_len == 1 {
+            format(out, "subgroupMax(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
         if cname == "coop_init_a" && e.list_len == 0 {
             format(out, "coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseA>(float16_t(0.0))");
             return true;
@@ -850,7 +862,7 @@ fn emit_gpu_kernel_shader(
         return false;
     }
 
-    let uses_coop_mat = param_has_f16 || find(shared_decls, "float16_t") >= 0 || find(body_glsl, "coopmat<") >= 0 || find(body_glsl, "float16_t") >= 0 || find(body_glsl, "subgroupBarrier(") >= 0;
+    let uses_coop_mat = param_has_f16 || find(shared_decls, "float16_t") >= 0 || find(body_glsl, "coopmat<") >= 0 || find(body_glsl, "float16_t") >= 0 || find(body_glsl, "subgroupBarrier(") >= 0 || find(body_glsl, "subgroupAdd(") >= 0 || find(body_glsl, "subgroupMax(") >= 0;
 
     var ro_idx: i64 = 0;
     var rw_idx: i64 = 0;
@@ -876,6 +888,7 @@ fn emit_gpu_kernel_shader(
         format(glsl_src, "#extension GL_KHR_memory_scope_semantics : enable\n");
         format(glsl_src, "#extension GL_KHR_cooperative_matrix : enable\n");
         format(glsl_src, "#extension GL_KHR_shader_subgroup_basic : enable\n");
+        format(glsl_src, "#extension GL_KHR_shader_subgroup_arithmetic : enable\n");
         format(glsl_src, "#extension GL_EXT_shader_explicit_arithmetic_types_float16 : enable\n");
     }
     if wg_y == 1 && wg_z == 1 {

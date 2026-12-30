@@ -81,6 +81,8 @@ fn gpu_gid_y() -> u32 { return 0; }
 fn gpu_barrier() {}
 fn gpu_mem_barrier() {}
 fn gpu_subgroup_barrier() {}
+fn gpu_subgroup_add(x: f32) -> f32 { return x; }
+fn gpu_subgroup_max(x: f32) -> f32 { return x; }
 
 // Scalar GPU math intrinsics (lowered to GLSL 450 built-ins)
 fn gpu_rsqrt(x: f32) -> f32 { return 1.0 / sqrt(x); }
