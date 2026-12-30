@@ -25,6 +25,7 @@ root struct ProjectManifest {
     types_mount: Sym = SYM_EMPTY,
     proofs_dir: Sym = SYM_EMPTY,
     use_floats: bool = false,
+    check_non_vacuity: bool = false,
     sources: Sym[>..] = [],
     type_prefixes: KvPair[>..] = [],
     spec_mounts: KvPair[>..] = [],
@@ -257,6 +258,13 @@ fn load_manifest_text(text: const u8[:], m: ProjectManifest&, err: u8[>..]&) -> 
                 ok = false; format(err, "manifest field 'use-floats' must be a boolean"); json::skip_value(r);
             } else {
                 m.use_floats = json::read_bool(r);
+            }
+        } else if key == "check-non-vacuity" {
+            let ch = json::peek(r);
+            if ch != 't' && ch != 'f' {
+                ok = false; format(err, "manifest field 'check-non-vacuity' must be a boolean"); json::skip_value(r);
+            } else {
+                m.check_non_vacuity = json::read_bool(r);
             }
         } else if key == "sources" {
             ok = manifest_read_str_list(r, m.arena, m.sources, "sources", err);

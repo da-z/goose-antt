@@ -652,6 +652,26 @@ fn emit_needs_module(
         format(goals_buf, " in ", trim(ens_raw), "\n\n");
 
         format(fields_buf, "  pub ", field_name, " : ", goal_name, "\n");
+        if m.check_non_vacuity && has_req {
+            var slug_nv: u8[>..] = [];
+            sanitize_goal(sym_str(m.arena, decl.func), slug_nv);
+            format(goals_buf, "abbrev pub ", slug_nv, "-inhabited : Type ", decl.level, "\n");
+            format(goals_buf, slug_nv, "-inhabited = ");
+            var nv_cnt: i64 = 0;
+            for pai in fn_decl.params_off..fn_decl.params_off + fn_decl.params_len {
+                let p = pool.params[pai];
+                if nv_cnt > 0 { goals_buf.append(" × "); }
+                format(goals_buf, "(", sym_str(pool.arena, p.name), " : ");
+                if !type_to_antt(pool, p.ty, m.arena, type_prefixes, aliases, usage, goals_buf, err) {
+                    return false;
+                }
+                goals_buf.push(')');
+                nv_cnt++;
+            }
+            if nv_cnt > 0 { goals_buf.append(" × "); }
+            format(goals_buf, "(", req, ")\n\n");
+            format(fields_buf, "  pub ", slug_nv, "_inhabited : ", slug_nv, "-inhabited\n");
+        }
         if decl.level > max_level { max_level = decl.level; }
     }
 
