@@ -20,7 +20,8 @@ echo "=== 1. Compiling idiomatic Goose GPU kernels + AnTT-verified cores ==="
     ./bin/goose-antt compile-gpu gpu/flash_attn_tc_kernels.goose gpu/flash_attn_tc_shaders.goose examples/flash_attn && \
     ./bin/goose-antt compile-gpu gpu/rkl2_sts_kernels.goose gpu/rkl2_sts_shaders.goose examples/rkl2_sts && \
     ./bin/goose-antt compile-gpu gpu/cryo_bnb_kernels.goose gpu/cryo_bnb_shaders.goose examples/cryo_bnb && \
-    ./bin/goose-antt compile-gpu gpu/sparse_flash_kernels.goose gpu/sparse_flash_shaders.goose examples/sparse_flash)
+    ./bin/goose-antt compile-gpu gpu/sparse_flash_kernels.goose gpu/sparse_flash_shaders.goose examples/sparse_flash && \
+    ./bin/goose-antt compile-gpu gpu/fmm_nbody_kernels.goose gpu/fmm_nbody_shaders.goose examples/fmm_nbody)
 
 echo "=== 2. Building Goose GPU binaries (embed_shader -> Vulkan 1.4 SPIR-V) ==="
 GOOSE_CC=clang "$ROOT/bin/goose" build "$ROOT/gpu/epi_seir_gpu.goose" -o "$BIN/goose_epi_gpu"
@@ -33,6 +34,7 @@ GOOSE_CC=clang "$ROOT/bin/goose" build "$ROOT/gpu/flash_attn_gpu.goose" -o "$BIN
 GOOSE_CC=clang "$ROOT/bin/goose" build "$ROOT/gpu/rkl2_sts_gpu.goose" -o "$BIN/goose_rkl2_sts_gpu"
 GOOSE_CC=clang "$ROOT/bin/goose" build "$ROOT/gpu/cryo_bnb_gpu.goose" -o "$BIN/goose_cryo_bnb_gpu"
 GOOSE_CC=clang "$ROOT/bin/goose" build "$ROOT/gpu/sparse_flash_gpu.goose" -o "$BIN/goose_sparse_flash_gpu"
+GOOSE_CC=clang "$ROOT/bin/goose" build "$ROOT/gpu/fmm_nbody_gpu.goose" -o "$BIN/goose_fmm_nbody_gpu"
 
 echo "=== 3. Building CUDA 13.5 baselines (-O3 and -O3 --use_fast_math) ==="
 NVCC="${NVCC:-/opt/cuda/bin/nvcc}"
@@ -48,52 +50,57 @@ NVCC="${NVCC:-/opt/cuda/bin/nvcc}"
 "$NVCC" -O3 -arch=native "$ROOT/gpu/rkl2_sts_cuda.cu" -o "$BIN/cuda_rkl2_sts"
 "$NVCC" -O3 -arch=native "$ROOT/gpu/cryo_bnb_cuda.cu" -lcublas -o "$BIN/cuda_cryo_bnb"
 "$NVCC" -O3 -arch=native "$ROOT/gpu/sparse_flash_cuda.cu" -lcublas -o "$BIN/cuda_sparse_flash"
+"$NVCC" -O3 -arch=native "$ROOT/gpu/fmm_nbody_cuda.cu" -o "$BIN/cuda_fmm_nbody"
 
 echo "=== 4. Running RTX 5080 Head-to-Head Benchmarks ==="
-echo "--- [1/10] Epidemic SEIR (1.05M scenarios x 365 days x 20 iters = 7.65B region-days) ---"
+echo "--- [1/11] Epidemic SEIR (1.05M scenarios x 365 days x 20 iters = 7.65B region-days) ---"
 "$BIN/goose_epi_gpu"
 "$BIN/cuda_epi"
 echo "(with --use_fast_math):"
 "$BIN/cuda_epi_fm"
 
-echo "--- [2/10] Hodgkin-Huxley (262K neurons x 2,000 steps x 4 iters = 2.10B neuron-steps) ---"
+echo "--- [2/11] Hodgkin-Huxley (262K neurons x 2,000 steps x 4 iters = 2.10B neuron-steps) ---"
 "$BIN/goose_hh_gpu"
 "$BIN/cuda_hh"
 echo "(with --use_fast_math):"
 "$BIN/cuda_hh_fm"
 
-echo "--- [3/10] Quantum Chemistry Boys F_0..F_4 (67.1M quartets x 20 iters = 1.34B quartets) ---"
+echo "--- [3/11] Quantum Chemistry Boys F_0..F_4 (67.1M quartets x 20 iters = 1.34B quartets) ---"
 "$BIN/goose_qchem_gpu"
 "$BIN/cuda_qchem"
 echo "(with --use_fast_math):"
 "$BIN/cuda_qchem_fm"
 
-echo "--- [4/10] Compressed Sensing MRI FISTA (512x512, 4x accel, 32 iters, vs NVIDIA cuFFT) ---"
+echo "--- [4/11] Compressed Sensing MRI FISTA (512x512, 4x accel, 32 iters, vs NVIDIA cuFFT) ---"
 "$BIN/goose_mri_cs_gpu"
 "$BIN/cuda_mri_cs"
 
-echo "--- [5/10] Cryo-EM 3D Orientation Matching (16K particles x 1K refs x 256 shells, vs cuBLAS) ---"
+echo "--- [5/11] Cryo-EM 3D Orientation Matching (16K particles x 1K refs x 256 shells, vs cuBLAS) ---"
 "$BIN/goose_cryo_em_gpu"
 "$BIN/cuda_cryo_em"
 
-echo "--- [6/10] AlphaFold2/3 Evoformer Triangle Update (N=256, C=128 = 2.15B MACs, vs cuBLAS) ---"
+echo "--- [6/11] AlphaFold2/3 Evoformer Triangle Update (N=256, C=128 = 2.15B MACs, vs cuBLAS) ---"
 "$BIN/goose_protein_evo_gpu"
 "$BIN/cuda_protein_evo"
 
-echo "--- [7/10] Online-Softmax FlashAttention-2 (B=8, H=8, D=64, T=512..2048, vs PyTorch SDPA) ---"
+echo "--- [7/11] Online-Softmax FlashAttention-2 (B=8, H=8, D=64, T=512..2048, vs PyTorch SDPA) ---"
 "$BIN/goose_flash_attn_gpu"
 if python3 -c "import torch" 2>/dev/null; then
     python3 "$ROOT/gpu/bench_flash_attn_pt.py"
 fi
 
-echo "--- [8/10] RKL2 Super-Time-Stepping 3D Diffusion (128x128x64, T=144.0, vs CUDA Explicit Euler) ---"
+echo "--- [8/11] RKL2 Super-Time-Stepping 3D Diffusion (128x128x64, T=144.0, vs CUDA Explicit Euler) ---"
 "$BIN/goose_rkl2_sts_gpu"
 "$BIN/cuda_rkl2_sts"
 
-echo "--- [9/10] Branch-and-Bound Cryo-EM Orientation Matching (16K x 2K x 128, vs cuBLAS SGEMM) ---"
+echo "--- [9/11] Branch-and-Bound Cryo-EM Orientation Matching (16K x 2K x 128, vs cuBLAS SGEMM) ---"
 "$BIN/goose_cryo_bnb_gpu"
 "$BIN/cuda_cryo_bnb"
 
-echo "--- [10/10] Certified Cauchy-Schwarz Sparse FlashAttention (H=16, T=2048, D=64, vs cuBLAS) ---"
+echo "--- [10/11] Certified Cauchy-Schwarz Sparse FlashAttention (H=16, T=2048, D=64, vs cuBLAS) ---"
 "$BIN/goose_sparse_flash_gpu"
 "$BIN/cuda_sparse_flash"
+
+echo "--- [11/11] FMM O(N log N) Morton-Tree Multipole N-Body (N=32768, theta=0.5, vs CUDA Direct) ---"
+"$BIN/goose_fmm_nbody_gpu"
+"$BIN/cuda_fmm_nbody"
