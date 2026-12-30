@@ -786,6 +786,37 @@ static inline void goose_vk_cmd_barrier(void) {
         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &bar, 0, NULL, 0, NULL);
 }
 
+static inline int64_t goose_vk_cmd_begin_reusable(void) {
+    if (!g_dev) return -1;
+    if (p_vkResetCommandBuffer(g_cmd, 0) != VK_SUCCESS) return -1;
+    VkCommandBufferBeginInfo bi = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+        .flags = 0, // reusable across multiple vkQueueSubmit calls
+    };
+    return (p_vkBeginCommandBuffer(g_cmd, &bi) == VK_SUCCESS) ? 0 : -1;
+}
+
+static inline int64_t goose_vk_cmd_end(void) {
+    if (!g_dev) return -1;
+    VkMemoryBarrier hbar = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+        .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_HOST_READ_BIT,
+    };
+    p_vkCmdPipelineBarrier(g_cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &hbar, 0, NULL, 0, NULL);
+    return (p_vkEndCommandBuffer(g_cmd) == VK_SUCCESS) ? 0 : -1;
+}
+
+static inline double goose_vk_cmd_resubmit_timed(void) {
+    if (!g_dev) return -1.0;
+    VkSubmitInfo si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &g_cmd };
+    uint64_t t0 = vk_now_ns();
+    if (p_vkQueueSubmit(g_queue, 1, &si, VK_NULL_HANDLE) != VK_SUCCESS) return -1.0;
+    if (p_vkQueueWaitIdle(g_queue) != VK_SUCCESS) return -1.0;
+    return (double)(vk_now_ns() - t0);
+}
+
 static inline double goose_vk_cmd_submit_timed(void) {
     if (!g_dev) return -1.0;
     // Ensure device shader writes are visible to host-mapped coherent buffers.

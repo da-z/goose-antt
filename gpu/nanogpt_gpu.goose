@@ -186,7 +186,7 @@ void main() {
 }
 """);
 
-// 6. Tiled GEMM Backward dX[M, K] = dY[M, N] @ W^T[N, K]
+// 6. 16x16 Shared-Memory Tiled GEMM Backward dX[M, K] = dY[M, N] @ W^T[N, K]
 let SHADER_GEMM_BWD_DX = embed_shader("comp", """
 #version 450
 layout(local_size_x = 16, local_size_y = 16) in;
@@ -214,7 +214,9 @@ void main() {
 }
 """);
 
-// 7. Tiled GEMM Backward dW[K, N] = X^T[K, M] @ dY[M, N]
+// 7. 16x16 Shared-Memory Tiled GEMM Backward dW[K, N] = X^T[K, M] @ dY[M, N]
+//    Uses 16x16 tiles so small weight matrices (128x128 -> 64 WGs, 128x512 -> 256 WGs)
+//    saturate all 84 SMs on the RTX 5080.
 let SHADER_GEMM_BWD_DW = embed_shader("comp", """
 #version 450
 layout(local_size_x = 16, local_size_y = 16) in;
@@ -226,8 +228,8 @@ shared float sA[256];
 shared float sB[256];
 void main() {
     uint M = cfg[0], K = cfg[1], N = cfg[2];
-    uint row = gl_GlobalInvocationID.y; // k in [0, K)
-    uint col = gl_GlobalInvocationID.x; // n in [0, N)
+    uint row = gl_GlobalInvocationID.y;
+    uint col = gl_GlobalInvocationID.x;
     uint lr = gl_LocalInvocationID.y;
     uint lc = gl_LocalInvocationID.x;
     float acc = 0.0;
@@ -607,6 +609,7 @@ fn main() {
     let g_lnfy = vk_buf_create(BT * C * 4);
     let g_rstdf = vk_buf_create(BT * 4);
     let g_logits = vk_buf_create(BT * V * 4);
+    let g_logits_inf = vk_buf_create_host(T * V * 4);
     let g_dlogits = vk_buf_create(BT * V * 4);
     let g_losses = vk_buf_create_host(BT * 4);
 
@@ -716,6 +719,8 @@ fn main() {
     let _ = vk_pipe_bind(pi_lnf_f, [g_x2, p_lnf.w, cfg_rms], [g_lnfy, g_rstdf]);
     let pi_lmh_f = vk_pipe_create(SHADER_GEMM_FWD, 3, 1);
     let _ = vk_pipe_bind(pi_lmh_f, [g_lnfy, p_lmh.w, cfg_lmh], [g_logits]);
+    let pi_lmh_inf = vk_pipe_create(SHADER_GEMM_FWD, 3, 1);
+    let _ = vk_pipe_bind(pi_lmh_inf, [g_lnfy, p_lmh.w, cfg_lmh], [g_logits_inf]);
     let pi_ce = vk_pipe_create(SHADER_CE, 3, 2);
     let _ = vk_pipe_bind(pi_ce, [g_logits, g_tgt, cfg_ce], [g_dlogits, g_losses]);
     let pi_lmh_dx = vk_pipe_create(SHADER_GEMM_BWD_DX, 3, 1);
@@ -748,9 +753,68 @@ fn main() {
     var first_loss: f64 = 0.0;
     var last_loss: f64 = 0.0;
 
+    // Record the entire Forward -> Loss -> Backward -> AdamW training graph ONCE!
+    let _ = vk_cmd_begin_reusable();
+    let _ = vk_cmd_dispatch(pi_emb_f, (BT * C) / 128, 1, 1);
+    vk_cmd_barrier();
+    for l in 0..2 {
+        let _ = vk_cmd_dispatch(pi_ln1_f[l], BT / 128, 1, 1); vk_cmd_barrier();
+        let _ = vk_cmd_dispatch(pi_qkv_f[l], (3 * C) / 16, BT / 16, 1); vk_cmd_barrier();
+        let _ = vk_cmd_dispatch(pi_att_f[l], (B * H * T) / 64, 1, 1); vk_cmd_barrier();
+        let _ = vk_cmd_dispatch(pi_prj_f[l], C / 16, BT / 16, 1); vk_cmd_barrier();
+        let _ = vk_cmd_dispatch(pi_add1_f[l], (BT * C) / 256, 1, 1); vk_cmd_barrier();
+        let _ = vk_cmd_dispatch(pi_ln2_f[l], BT / 128, 1, 1); vk_cmd_barrier();
+        let _ = vk_cmd_dispatch(pi_fc1_f[l], FFN / 16, BT / 16, 1); vk_cmd_barrier();
+        let _ = vk_cmd_dispatch(pi_gel_f[l], (BT * FFN) / 256, 1, 1); vk_cmd_barrier();
+        let _ = vk_cmd_dispatch(pi_fc2_f[l], C / 16, BT / 16, 1); vk_cmd_barrier();
+        let _ = vk_cmd_dispatch(pi_add2_f[l], (BT * C) / 256, 1, 1); vk_cmd_barrier();
+    }
+    let _ = vk_cmd_dispatch(pi_lnf_f, BT / 128, 1, 1); vk_cmd_barrier();
+    let _ = vk_cmd_dispatch(pi_lmh_f, (V + 15) / 16, BT / 16, 1); vk_cmd_barrier();
+    let _ = vk_cmd_dispatch(pi_ce, BT / 256, 1, 1); vk_cmd_barrier();
+
+    let _ = vk_cmd_dispatch(pi_lmh_dx, C / 16, BT / 16, 1);
+    let _ = vk_cmd_dispatch(pi_lmh_dw, (V + 15) / 16, C / 16, 1);
+    vk_cmd_barrier();
+    let _ = vk_cmd_dispatch(pi_lnf_dg, C / 128, 1, 1);
+    let _ = vk_cmd_dispatch(pi_lnf_dx, BT / 128, 1, 1);
+    vk_cmd_barrier();
+
+    var li: i64 = 1;
+    while li >= 0 {
+        let _ = vk_cmd_dispatch(pi_fc2_dx[li], FFN / 16, BT / 16, 1);
+        let _ = vk_cmd_dispatch(pi_fc2_dw[li], C / 16, FFN / 16, 1);
+        vk_cmd_barrier();
+        let _ = vk_cmd_dispatch(pi_gel_b[li], (BT * FFN) / 256, 1, 1); vk_cmd_barrier();
+        let _ = vk_cmd_dispatch(pi_fc1_dx[li], C / 16, BT / 16, 1);
+        let _ = vk_cmd_dispatch(pi_fc1_dw[li], FFN / 16, C / 16, 1);
+        vk_cmd_barrier();
+        let _ = vk_cmd_dispatch(pi_ln2_dg[li], C / 128, 1, 1);
+        let _ = vk_cmd_dispatch(pi_ln2_dx[li], BT / 128, 1, 1);
+        vk_cmd_barrier();
+        let _ = vk_cmd_dispatch(pi_prj_dx[li], C / 16, BT / 16, 1);
+        let _ = vk_cmd_dispatch(pi_prj_dw[li], C / 16, C / 16, 1);
+        vk_cmd_barrier();
+        let _ = vk_cmd_dispatch(pi_att_bq[li], (B * H * T) / 64, 1, 1); vk_cmd_barrier();
+        let _ = vk_cmd_dispatch(pi_att_bkv[li], (B * H * T) / 64, 1, 1); vk_cmd_barrier();
+        let _ = vk_cmd_dispatch(pi_qkv_dx[li], C / 16, BT / 16, 1);
+        let _ = vk_cmd_dispatch(pi_qkv_dw[li], (3 * C) / 16, C / 16, 1);
+        vk_cmd_barrier();
+        let _ = vk_cmd_dispatch(pi_ln1_dg[li], C / 128, 1, 1);
+        let _ = vk_cmd_dispatch(pi_ln1_dx[li], BT / 128, 1, 1);
+        vk_cmd_barrier();
+        li -= 1;
+    }
+    let _ = vk_cmd_dispatch(pi_wte_b, (V * C + 127) / 128, 1, 1);
+    let _ = vk_cmd_dispatch(pi_wpe_b, (T * C) / 128, 1, 1);
+    vk_cmd_barrier();
+    for p in all_params {
+        let _ = vk_cmd_dispatch(p.pipe, (p.n + 255) / 256, 1, 1);
+    }
+    if vk_cmd_end() != 0 { print("nanogpt_gpu: vk_cmd_end failed"); exit(3); }
+
     let t0 = clock_ns();
     for step in 0..n_steps {
-        // Sample random sequences from Tiny Shakespeare
         for b in 0..B {
             rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17;
             let pos = ((rng & 0x7fffffff) as i64) % (n_train - T - 1);
@@ -769,69 +833,7 @@ fn main() {
             let _ = vk_upload_f32(p.cfg, [p.n as f32, lr, p.wd, 0.9, 0.999, inv_bc1, inv_bc2, 1.0e-8]);
         }
 
-        // Record entire Forward -> Loss -> Backward -> AdamW into ONE GPU submission!
-        let _ = vk_cmd_begin();
-        // Forward
-        let _ = vk_cmd_dispatch(pi_emb_f, (BT * C) / 128, 1, 1);
-        vk_cmd_barrier();
-        for l in 0..2 {
-            let _ = vk_cmd_dispatch(pi_ln1_f[l], BT / 128, 1, 1); vk_cmd_barrier();
-            let _ = vk_cmd_dispatch(pi_qkv_f[l], (3 * C) / 16, BT / 16, 1); vk_cmd_barrier();
-            let _ = vk_cmd_dispatch(pi_att_f[l], (B * H * T) / 64, 1, 1); vk_cmd_barrier();
-            let _ = vk_cmd_dispatch(pi_prj_f[l], C / 16, BT / 16, 1); vk_cmd_barrier();
-            let _ = vk_cmd_dispatch(pi_add1_f[l], (BT * C) / 256, 1, 1); vk_cmd_barrier();
-            let _ = vk_cmd_dispatch(pi_ln2_f[l], BT / 128, 1, 1); vk_cmd_barrier();
-            let _ = vk_cmd_dispatch(pi_fc1_f[l], FFN / 16, BT / 16, 1); vk_cmd_barrier();
-            let _ = vk_cmd_dispatch(pi_gel_f[l], (BT * FFN) / 256, 1, 1); vk_cmd_barrier();
-            let _ = vk_cmd_dispatch(pi_fc2_f[l], C / 16, BT / 16, 1); vk_cmd_barrier();
-            let _ = vk_cmd_dispatch(pi_add2_f[l], (BT * C) / 256, 1, 1); vk_cmd_barrier();
-        }
-        let _ = vk_cmd_dispatch(pi_lnf_f, BT / 128, 1, 1); vk_cmd_barrier();
-        let _ = vk_cmd_dispatch(pi_lmh_f, (V + 15) / 16, BT / 16, 1); vk_cmd_barrier();
-        let _ = vk_cmd_dispatch(pi_ce, BT / 256, 1, 1); vk_cmd_barrier();
-
-        // Backward
-        let _ = vk_cmd_dispatch(pi_lmh_dx, C / 16, BT / 16, 1);
-        let _ = vk_cmd_dispatch(pi_lmh_dw, (V + 15) / 16, C / 16, 1);
-        vk_cmd_barrier();
-        let _ = vk_cmd_dispatch(pi_lnf_dg, C / 128, 1, 1);
-        let _ = vk_cmd_dispatch(pi_lnf_dx, BT / 128, 1, 1);
-        vk_cmd_barrier();
-
-        var li: i64 = 1;
-        while li >= 0 {
-            let _ = vk_cmd_dispatch(pi_fc2_dx[li], FFN / 16, BT / 16, 1);
-            let _ = vk_cmd_dispatch(pi_fc2_dw[li], C / 16, FFN / 16, 1);
-            vk_cmd_barrier();
-            let _ = vk_cmd_dispatch(pi_gel_b[li], (BT * FFN) / 256, 1, 1); vk_cmd_barrier();
-            let _ = vk_cmd_dispatch(pi_fc1_dx[li], C / 16, BT / 16, 1);
-            let _ = vk_cmd_dispatch(pi_fc1_dw[li], FFN / 16, C / 16, 1);
-            vk_cmd_barrier();
-            let _ = vk_cmd_dispatch(pi_ln2_dg[li], C / 128, 1, 1);
-            let _ = vk_cmd_dispatch(pi_ln2_dx[li], BT / 128, 1, 1);
-            vk_cmd_barrier();
-            let _ = vk_cmd_dispatch(pi_prj_dx[li], C / 16, BT / 16, 1);
-            let _ = vk_cmd_dispatch(pi_prj_dw[li], C / 16, C / 16, 1);
-            vk_cmd_barrier();
-            let _ = vk_cmd_dispatch(pi_att_bq[li], (B * H * T) / 64, 1, 1); vk_cmd_barrier();
-            let _ = vk_cmd_dispatch(pi_att_bkv[li], (B * H * T) / 64, 1, 1); vk_cmd_barrier();
-            let _ = vk_cmd_dispatch(pi_qkv_dx[li], C / 16, BT / 16, 1);
-            let _ = vk_cmd_dispatch(pi_qkv_dw[li], (3 * C) / 16, C / 16, 1);
-            vk_cmd_barrier();
-            let _ = vk_cmd_dispatch(pi_ln1_dg[li], C / 128, 1, 1);
-            let _ = vk_cmd_dispatch(pi_ln1_dx[li], BT / 128, 1, 1);
-            vk_cmd_barrier();
-            li -= 1;
-        }
-        let _ = vk_cmd_dispatch(pi_wte_b, (V * C + 127) / 128, 1, 1);
-        let _ = vk_cmd_dispatch(pi_wpe_b, (T * C) / 128, 1, 1);
-        vk_cmd_barrier();
-
-        // AdamW update across all 16 parameter tensors
-        for p in all_params {
-            let _ = vk_cmd_dispatch(p.pipe, (p.n + 255) / 256, 1, 1);
-        }
-        let step_ns = vk_cmd_submit_timed();
+        let step_ns = vk_cmd_resubmit_timed();
         if step_ns < 0.0 { print("nanogpt_gpu: GPU dispatch failed"); exit(3); }
         gpu_ns += step_ns;
 
@@ -851,37 +853,59 @@ fn main() {
     let wall_ms = (clock_ns() - t0) / 1000000.0;
     let tok_s = (n_steps * BT) / (gpu_ns / 1.0e9);
 
-    // Autoregressive Shakespeare generation (160 tokens from prompt "ROMEO:\n")
+    // Autoregressive Shakespeare generation (160 tokens from prompt "ROMEO:\n", B=1 inference!)
+    let B_inf: i64 = 1;
+    let BT_inf: i64 = B_inf * T;
+    let _ = vk_upload_u32(cfg_emb, [B_inf as u32, T as u32, C as u32, 0]);
+    let _ = vk_upload_u32(cfg_rms, [BT_inf as u32, C as u32, 0, 0]);
+    let _ = vk_upload_u32(cfg_qkv, [BT_inf as u32, C as u32, (3 * C) as u32, 0]);
+    let _ = vk_upload_u32(cfg_att, [B_inf as u32, T as u32, C as u32, H as u32]);
+    let _ = vk_upload_u32(cfg_cc,  [BT_inf as u32, C as u32, C as u32, 0]);
+    let _ = vk_upload_u32(cfg_fc1, [BT_inf as u32, C as u32, FFN as u32, 0]);
+    let _ = vk_upload_u32(cfg_fc2, [BT_inf as u32, FFN as u32, C as u32, 0]);
+    let _ = vk_upload_u32(cfg_lmh, [BT_inf as u32, C as u32, V as u32, 0]);
+    let _ = vk_upload_u32(cfg_gel, [(BT_inf * FFN) as u32, 0, 0, 0]);
+    let _ = vk_upload_u32(cfg_add, [(BT_inf * C) as u32, 0, 0, 0]);
+
     let prompt = "ROMEO:\n";
     var ctx: u32[>..] = [];
     for ch in prompt { ctx.push(stoi[ch]); }
-    var logits_out: f32[>..] = []; logits_out.resize(BT * V, 0.0);
+    let n_gen: i64 = 160;
+    var tok_inf: u32[>..] = []; tok_inf.resize(BT_inf, 0);
+    var logits_out: f32[>..] = []; logits_out.resize(BT_inf * V, 0.0);
 
-    for _ in 0..160 {
+    // Pre-record the reusable B=1 inference forward graph ONCE!
+    let _ = vk_cmd_begin_reusable();
+    let _ = vk_cmd_dispatch(pi_emb_f, (BT_inf * C) / 128, 1, 1); vk_cmd_barrier();
+    for l in 0..2 {
+        let _ = vk_cmd_dispatch(pi_ln1_f[l], (BT_inf + 127) / 128, 1, 1); vk_cmd_barrier();
+        let _ = vk_cmd_dispatch(pi_qkv_f[l], (3 * C) / 16, BT_inf / 16, 1); vk_cmd_barrier();
+        let _ = vk_cmd_dispatch(pi_att_f[l], (B_inf * H * T) / 64, 1, 1); vk_cmd_barrier();
+        let _ = vk_cmd_dispatch(pi_prj_f[l], C / 16, BT_inf / 16, 1); vk_cmd_barrier();
+        let _ = vk_cmd_dispatch(pi_add1_f[l], (BT_inf * C) / 256, 1, 1); vk_cmd_barrier();
+        let _ = vk_cmd_dispatch(pi_ln2_f[l], (BT_inf + 127) / 128, 1, 1); vk_cmd_barrier();
+        let _ = vk_cmd_dispatch(pi_fc1_f[l], FFN / 16, BT_inf / 16, 1); vk_cmd_barrier();
+        let _ = vk_cmd_dispatch(pi_gel_f[l], (BT_inf * FFN) / 256, 1, 1); vk_cmd_barrier();
+        let _ = vk_cmd_dispatch(pi_fc2_f[l], C / 16, BT_inf / 16, 1); vk_cmd_barrier();
+        let _ = vk_cmd_dispatch(pi_add2_f[l], (BT_inf * C) / 256, 1, 1); vk_cmd_barrier();
+    }
+    let _ = vk_cmd_dispatch(pi_lnf_f, (BT_inf + 127) / 128, 1, 1); vk_cmd_barrier();
+    let _ = vk_cmd_dispatch(pi_lmh_inf, (V + 15) / 16, BT_inf / 16, 1);
+    if vk_cmd_end() != 0 { print("nanogpt_gpu: inference vk_cmd_end failed"); exit(4); }
+
+    var gen_gpu_ns: f64 = 0.0;
+    let t_gen0 = clock_ns();
+    for _ in 0..n_gen {
         let start = if ctx.len > T { ctx.len - T } else { 0 };
         let cur_len = ctx.len - start;
         for t in 0..T {
-            tok_batch[t] = if t < cur_len { ctx[start + t] } else { 0 };
+            tok_inf[t] = if t < cur_len { ctx[start + t] } else { 0 };
         }
-        let _ = vk_upload_u32(g_tok, tok_batch);
-        let _ = vk_cmd_begin();
-        let _ = vk_cmd_dispatch(pi_emb_f, (BT * C) / 128, 1, 1); vk_cmd_barrier();
-        for l in 0..2 {
-            let _ = vk_cmd_dispatch(pi_ln1_f[l], BT / 128, 1, 1); vk_cmd_barrier();
-            let _ = vk_cmd_dispatch(pi_qkv_f[l], (3 * C) / 16, BT / 16, 1); vk_cmd_barrier();
-            let _ = vk_cmd_dispatch(pi_att_f[l], (B * H * T) / 64, 1, 1); vk_cmd_barrier();
-            let _ = vk_cmd_dispatch(pi_prj_f[l], C / 16, BT / 16, 1); vk_cmd_barrier();
-            let _ = vk_cmd_dispatch(pi_add1_f[l], (BT * C) / 256, 1, 1); vk_cmd_barrier();
-            let _ = vk_cmd_dispatch(pi_ln2_f[l], BT / 128, 1, 1); vk_cmd_barrier();
-            let _ = vk_cmd_dispatch(pi_fc1_f[l], FFN / 16, BT / 16, 1); vk_cmd_barrier();
-            let _ = vk_cmd_dispatch(pi_gel_f[l], (BT * FFN) / 256, 1, 1); vk_cmd_barrier();
-            let _ = vk_cmd_dispatch(pi_fc2_f[l], C / 16, BT / 16, 1); vk_cmd_barrier();
-            let _ = vk_cmd_dispatch(pi_add2_f[l], (BT * C) / 256, 1, 1); vk_cmd_barrier();
-        }
-        let _ = vk_cmd_dispatch(pi_lnf_f, BT / 128, 1, 1); vk_cmd_barrier();
-        let _ = vk_cmd_dispatch(pi_lmh_f, (V + 15) / 16, BT / 16, 1);
-        let _ = vk_cmd_submit_timed();
-        let _ = vk_download_f32(g_logits, logits_out);
+        let _ = vk_upload_u32(g_tok, tok_inf);
+        let g_ns = vk_cmd_resubmit_timed();
+        if g_ns < 0.0 { print("nanogpt_gpu: inference dispatch failed"); exit(4); }
+        gen_gpu_ns += g_ns;
+        let _ = vk_download_f32(g_logits_inf, logits_out);
 
         // Temperature sampling (T=0.8) from row (cur_len - 1)
         let row_off = (cur_len - 1) * V;
@@ -904,19 +928,27 @@ fn main() {
         }
         ctx.push(next_tok);
     }
+    let gen_wall_ms = (clock_ns() - t_gen0) / 1000000.0;
+    let gen_tok_s = n_gen / (gen_wall_ms / 1000.0);
 
     var sample: u8[>..] = [];
     for tok in ctx { sample.push(itos[tok]); }
 
     var msg: u8[>..] = [];
-    format(msg, "Goose-Torch GPU nanoGPT ok | params=", total_params, " | ", n_steps, " steps (");
-    format(msg, n_steps * BT, " tok) | GPU=");
+    format(msg, "Goose-Torch GPU nanoGPT ok | params=", total_params, " | train ", n_steps, " steps (");
+    format(msg, n_steps * BT, " tok): GPU=");
     format_flt(msg, gpu_ns / 1000000.0, 1);
     format(msg, " ms (wall=");
     format_flt(msg, wall_ms, 1);
     format(msg, " ms, ");
     format_flt(msg, tok_s / 1000.0, 1);
-    format(msg, " K tok/s) | loss ");
+    format(msg, " K tok/s) | infer ", n_gen, " tok: ");
+    format_flt(msg, gen_wall_ms, 2);
+    format(msg, " ms (");
+    format_flt(msg, gen_tok_s, 0);
+    format(msg, " tok/s, GPU=");
+    format_flt(msg, gen_gpu_ns / 1000000.0, 2);
+    format(msg, " ms) | loss ");
     format_flt(msg, first_loss, 3);
     format(msg, " -> ");
     format_flt(msg, last_loss, 3);
