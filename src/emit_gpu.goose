@@ -127,6 +127,9 @@ recursive fn expr_is_int(pool: const AstPool&, eid: i64, int_vars: const Sym[:])
         let gt, ok = glsl_scalar_type(pool, e.b);
         return ok && gt == "int";
     }
+    if e.kind == EX_CALL && e.a != NO_ID && pool.exprs[e.a].kind == EX_IDENT {
+        return sym_str(pool.arena, pool.exprs[e.a].sym) == "gpu_dp4a";
+    }
     if e.kind == EX_UNARY {
         return expr_is_int(pool, e.a, int_vars);
     }
@@ -370,6 +373,14 @@ recursive fn emit_glsl_expr(
             format(out, "subgroupMax(");
             if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
             format(out, ")");
+            return true;
+        }
+        if cname == "gpu_dp4a" && e.list_len == 2 {
+            format(out, "dotPacked4x8EXT(int(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], true, uint_vars, out, err) { return false; }
+            format(out, "), int(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 1], true, uint_vars, out, err) { return false; }
+            format(out, "))");
             return true;
         }
         if cname == "coop_init_a" && e.list_len == 0 {
@@ -863,7 +874,8 @@ fn emit_gpu_kernel_shader(
         return false;
     }
 
-    let uses_coop_mat = param_has_f16 || find(shared_decls, "float16_t") >= 0 || find(body_glsl, "coopmat<") >= 0 || find(body_glsl, "float16_t") >= 0 || find(body_glsl, "subgroupBarrier(") >= 0 || find(body_glsl, "subgroupAdd(") >= 0 || find(body_glsl, "subgroupMax(") >= 0;
+    let uses_dp4a = find(body_glsl, "dotPacked4x8EXT(") >= 0;
+    let uses_coop_mat = param_has_f16 || uses_dp4a || find(shared_decls, "float16_t") >= 0 || find(body_glsl, "coopmat<") >= 0 || find(body_glsl, "float16_t") >= 0 || find(body_glsl, "subgroupBarrier(") >= 0 || find(body_glsl, "subgroupAdd(") >= 0 || find(body_glsl, "subgroupMax(") >= 0;
 
     var ro_idx: i64 = 0;
     var rw_idx: i64 = 0;
@@ -891,6 +903,9 @@ fn emit_gpu_kernel_shader(
         format(glsl_src, "#extension GL_KHR_shader_subgroup_basic : enable\n");
         format(glsl_src, "#extension GL_KHR_shader_subgroup_arithmetic : enable\n");
         format(glsl_src, "#extension GL_EXT_shader_explicit_arithmetic_types_float16 : enable\n");
+        if uses_dp4a {
+            format(glsl_src, "#extension GL_EXT_integer_dot_product : enable\n");
+        }
     }
     if wg_y == 1 && wg_z == 1 {
         format(glsl_src, "layout(local_size_x = ", wg_x, ") in;\n");

@@ -94,6 +94,17 @@ fn gpu_mem_barrier() {}
 fn gpu_subgroup_barrier() {}
 fn gpu_subgroup_add(x: f32) -> f32 { return x; }
 fn gpu_subgroup_max(x: f32) -> f32 { return x; }
+fn gpu_dp4a(a: u32, b: u32) -> i32 {
+    let a0 = (a & 255) as i32;
+    let a1 = ((a >> 8) & 255) as i32;
+    let a2 = ((a >> 16) & 255) as i32;
+    let a3 = ((a >> 24) & 255) as i32;
+    let b0 = (b & 255) as i32; let sb0 = if b0 >= 128 { b0 - 256 } else { b0 };
+    let b1 = ((b >> 8) & 255) as i32; let sb1 = if b1 >= 128 { b1 - 256 } else { b1 };
+    let b2 = ((b >> 16) & 255) as i32; let sb2 = if b2 >= 128 { b2 - 256 } else { b2 };
+    let b3 = ((b >> 24) & 255) as i32; let sb3 = if b3 >= 128 { b3 - 256 } else { b3 };
+    return a0 * sb0 + a1 * sb1 + a2 * sb2 + a3 * sb3;
+}
 
 // Scalar GPU math intrinsics (lowered to GLSL 450 built-ins)
 fn gpu_rsqrt(x: f32) -> f32 { return 1.0 / sqrt(x); }

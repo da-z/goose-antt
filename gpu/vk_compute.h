@@ -175,6 +175,11 @@ typedef struct {
 
 typedef struct {
     int32_t sType; void* pNext;
+    VkBool32 shaderIntegerDotProduct;
+} VkPhysicalDeviceShaderIntegerDotProductFeatures;
+
+typedef struct {
+    int32_t sType; void* pNext;
     VkBool32 cooperativeMatrix;
     VkBool32 cooperativeMatrixRobustBufferAccess;
 } VkPhysicalDeviceCooperativeMatrixFeaturesKHR;
@@ -504,9 +509,13 @@ int64_t goose_vk_init(void) {
         }
     }
 
+    VkPhysicalDeviceShaderIntegerDotProductFeatures dp4a_feat = {
+        .sType = 1000280000, // VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_INTEGER_DOT_PRODUCT_FEATURES
+        .pNext = NULL, .shaderIntegerDotProduct = 1,
+    };
     VkPhysicalDeviceCooperativeMatrixFeaturesKHR cm_feat = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR,
-        .pNext = NULL, .cooperativeMatrix = 1, .cooperativeMatrixRobustBufferAccess = 0,
+        .pNext = &dp4a_feat, .cooperativeMatrix = 1, .cooperativeMatrixRobustBufferAccess = 0,
     };
     VkPhysicalDeviceVulkanMemoryModelFeatures vmm_feat = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES,
