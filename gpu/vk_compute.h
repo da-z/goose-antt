@@ -70,6 +70,7 @@ typedef uint64_t VkFence;
 #define VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT 0x00000001
 #define VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT 0x00000002
 #define VK_MEMORY_PROPERTY_HOST_COHERENT_BIT 0x00000004
+#define VK_MEMORY_PROPERTY_HOST_CACHED_BIT 0x00000008
 #define VK_SHADER_STAGE_COMPUTE_BIT 0x00000020
 #define VK_DESCRIPTOR_TYPE_STORAGE_BUFFER 7
 #define VK_PIPELINE_BIND_POINT_COMPUTE 1
@@ -505,10 +506,16 @@ static inline int64_t goose_vk_buf_create_host(int64_t size_bytes) {
     int slot = -1;
     for (int i = 0; i < MAX_BUFS; i++) if (!g_bufs[i].in_use) { slot = i; break; }
     if (slot < 0) return -1;
+    // Prefer HOST_VISIBLE | HOST_COHERENT | HOST_CACHED for fast CPU read/write
     if (create_raw_buf((VkDeviceSize)size_bytes,
         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-        &g_bufs[slot].buf, &g_bufs[slot].mem) != 0) return -1;
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
+        &g_bufs[slot].buf, &g_bufs[slot].mem) != 0) {
+        if (create_raw_buf((VkDeviceSize)size_bytes,
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+            &g_bufs[slot].buf, &g_bufs[slot].mem) != 0) return -1;
+    }
     void* ptr = NULL;
     if (p_vkMapMemory(g_dev, g_bufs[slot].mem, 0, (VkDeviceSize)size_bytes, 0, &ptr) != VK_SUCCESS || !ptr) {
         p_vkDestroyBuffer(g_dev, g_bufs[slot].buf, NULL);
