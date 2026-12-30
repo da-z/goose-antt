@@ -973,7 +973,7 @@ fn cmd_run(only: const u8[:], n_runs: i64, do_record: bool, label: const u8[:], 
         EngineSpec { pkg: "lowrank_evo", mt_threads: 16, metric_a: "lowrank_evo", metric_b: "" },
         EngineSpec { pkg: "climate_gcm", mt_threads: 16, metric_a: "climate_gcm", metric_b: "" },
         EngineSpec { pkg: "sinkhorn_ot", mt_threads: 16, metric_a: "sinkhorn_ot", metric_b: "" },
-        EngineSpec { pkg: "ssm_hyena", mt_threads: 16, metric_a: "ssm_hyena", metric_b: "" },
+        EngineSpec { pkg: "ssm_hyena", mt_threads: 8, metric_a: "ssm_hyena", metric_b: "" },
         EngineSpec { pkg: "cheb_quantum", mt_threads: 16, metric_a: "cheb_quantum", metric_b: "" },
         EngineSpec { pkg: "pq_ann", mt_threads: 16, metric_a: "pq_ann", metric_b: "" },
     ];

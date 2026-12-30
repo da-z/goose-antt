@@ -605,14 +605,14 @@
   <rect class="bar-pos" x="227" y="136" width="248" height="14" rx="1.5"/>
   <text class="val" x="483" y="147">+3387%</text>
   <text class="dim" x="531" y="147">115.8 G eff-pairs/s</text>
-  <text class="lbl" x="210" y="183" text-anchor="end">sparse_flash</text>
-  <rect class="bar-pos" x="227" y="172" width="141" height="14" rx="1.5"/>
-  <text class="val" x="376" y="183">+1921%</text>
-  <text class="dim" x="424" y="183">5234.7 G eff-FLOP/s</text>
-  <text class="lbl" x="210" y="219" text-anchor="end">ssm_hyena</text>
-  <rect class="bar-pos" x="227" y="208" width="127" height="14" rx="1.5"/>
-  <text class="val" x="362" y="219">+1737%</text>
-  <text class="dim" x="410" y="219">10504.7 G eff-FLOP/s</text>
+  <text class="lbl" x="210" y="183" text-anchor="end">ssm_hyena</text>
+  <rect class="bar-pos" x="227" y="172" width="162" height="14" rx="1.5"/>
+  <text class="val" x="397" y="183">+2203%</text>
+  <text class="dim" x="445" y="183">14560.3 G eff-FLOP/s</text>
+  <text class="lbl" x="210" y="219" text-anchor="end">sparse_flash</text>
+  <rect class="bar-pos" x="227" y="208" width="141" height="14" rx="1.5"/>
+  <text class="val" x="376" y="219">+1921%</text>
+  <text class="dim" x="424" y="219">5234.7 G eff-FLOP/s</text>
   <text class="lbl" x="210" y="255" text-anchor="end">lowrank_evo</text>
   <rect class="bar-pos" x="227" y="244" width="117" height="14" rx="1.5"/>
   <text class="val" x="352" y="255">+1600%</text>
