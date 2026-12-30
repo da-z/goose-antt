@@ -377,6 +377,7 @@ static VkCommandPool g_cmd_pool = VK_NULL_HANDLE;
 static VkCommandBuffer g_cmds[8] = { NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
 static VkCommandBuffer g_xfer_cmd = NULL;
 static VkCommandBuffer g_cmd = NULL;
+static int g_has_sg32_ctrl = 0;
 static VkDescriptorPool g_desc_pool = VK_NULL_HANDLE;
 static char g_gpu_name[256] = "unknown";
 static BufSlot g_bufs[MAX_BUFS];
@@ -511,9 +512,20 @@ int64_t goose_vk_init(void) {
         }
     }
 
+    typedef struct { int32_t sType; const void* pNext; uint32_t subgroupSizeControl; uint32_t computeFullSubgroups; } VkSgCtrlFeat;
+    typedef struct { int32_t sType; const void* pNext; uint32_t storageBuffer8BitAccess; uint32_t uniformAndStorageBuffer8BitAccess; uint32_t storagePushConstant8; } Vk8BitFeat;
+    VkSgCtrlFeat sg_feat = {
+        .sType = 1000225002, // VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES
+        .pNext = NULL, .subgroupSizeControl = 1, .computeFullSubgroups = 1,
+    };
+    Vk8BitFeat s8_feat = {
+        .sType = 1000177001, // VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_8BIT_STORAGE_FEATURES
+        .pNext = &sg_feat, .storageBuffer8BitAccess = 1,
+        .uniformAndStorageBuffer8BitAccess = 0, .storagePushConstant8 = 0,
+    };
     VkPhysicalDeviceShaderIntegerDotProductFeatures dp4a_feat = {
         .sType = 1000280000, // VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_INTEGER_DOT_PRODUCT_FEATURES
-        .pNext = NULL, .shaderIntegerDotProduct = 1,
+        .pNext = &s8_feat, .shaderIntegerDotProduct = 1,
     };
     VkPhysicalDeviceCooperativeMatrixFeaturesKHR cm_feat = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR,
@@ -526,7 +538,7 @@ int64_t goose_vk_init(void) {
     };
     VkPhysicalDeviceShaderFloat16Int8Features f16_feat = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES,
-        .pNext = &vmm_feat, .shaderFloat16 = 1, .shaderInt8 = 0,
+        .pNext = &vmm_feat, .shaderFloat16 = 1, .shaderInt8 = 1,
     };
     VkPhysicalDevice16BitStorageFeatures s16_feat = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES,
@@ -542,17 +554,22 @@ int64_t goose_vk_init(void) {
     };
     VkDeviceCreateInfo dci = {
         .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
-        .pNext = has_coop_mat ? (const void*)&s16_feat : NULL,
+        .pNext = has_coop_mat ? (const void*)&s16_feat : (const void*)&dp4a_feat,
         .queueCreateInfoCount = 1, .pQueueCreateInfos = &qci,
         .enabledExtensionCount = has_coop_mat ? 1u : 0u,
         .ppEnabledExtensionNames = has_coop_mat ? dev_exts : NULL,
     };
+    g_has_sg32_ctrl = 1;
     if (p_vkCreateDevice(g_phys, &dci, NULL, &g_dev) != VK_SUCCESS) {
-        // Fallback to core compute device if optional Tensor Core features unavailable
-        dci.pNext = NULL;
+        g_has_sg32_ctrl = 0;
+        dp4a_feat.pNext = NULL;
+        dci.pNext = &dp4a_feat;
         dci.enabledExtensionCount = 0;
         dci.ppEnabledExtensionNames = NULL;
-        if (p_vkCreateDevice(g_phys, &dci, NULL, &g_dev) != VK_SUCCESS) return -4;
+        if (p_vkCreateDevice(g_phys, &dci, NULL, &g_dev) != VK_SUCCESS) {
+            dci.pNext = NULL;
+            if (p_vkCreateDevice(g_phys, &dci, NULL, &g_dev) != VK_SUCCESS) return -4;
+        }
     }
     p_vkGetDeviceQueue(g_dev, g_qfam, 0, &g_queue);
     p_vkGetPhysicalDeviceMemoryProperties(g_phys, &g_mem_props);
@@ -779,15 +796,25 @@ static inline int64_t goose_vk_pipe_create(sl_u8 blob, int64_t n_ro, int64_t n_r
     };
     if (p_vkCreatePipelineLayout(g_dev, &plci, NULL, &g_pipes[slot].layout) != VK_SUCCESS) return -4;
 
+    typedef struct { int32_t sType; const void* pNext; uint32_t requiredSubgroupSize; } VkReqSg32;
+    VkReqSg32 req_sg32 = {
+        .sType = 1000225001, // VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO
+        .pNext = NULL, .requiredSubgroupSize = 32,
+    };
     VkComputePipelineCreateInfo cpci = {
         .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
         .stage = {
             .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+            .pNext = g_has_sg32_ctrl ? (const void*)&req_sg32 : NULL,
             .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = mod, .pName = "main",
         },
         .layout = g_pipes[slot].layout,
     };
     res = p_vkCreateComputePipelines(g_dev, VK_NULL_HANDLE, 1, &cpci, NULL, &g_pipes[slot].pipe);
+    if (res != VK_SUCCESS && g_has_sg32_ctrl) {
+        cpci.stage.pNext = NULL;
+        res = p_vkCreateComputePipelines(g_dev, VK_NULL_HANDLE, 1, &cpci, NULL, &g_pipes[slot].pipe);
+    }
     p_vkDestroyShaderModule(g_dev, mod, NULL);
     if (res != VK_SUCCESS) return -5;
 
