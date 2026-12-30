@@ -78,12 +78,35 @@ fn main() {
     }
 
     if cmd == "compile-gpu" {
-        if av.len != 4 && av.len != 5 {
-            write_stderr("goose-antt: compile-gpu expects <kernels.goose> <out_shaders.goose> [verified-pkg]\n");
+        var is_metal = false;
+        var pos_args: i64[>..] = [];
+        var ai: i64 = 2;
+        while ai < av.len {
+            if av[ai] == "--metal" {
+                is_metal = true;
+            } else if av[ai] == "--target" {
+                if ai + 1 >= av.len {
+                    write_stderr("goose-antt: --target requires a value (vulkan|metal)\n");
+                    exit(2);
+                }
+                ai += 1;
+                if av[ai] == "metal" { is_metal = true; }
+                else if av[ai] == "vulkan" { is_metal = false; }
+                else {
+                    write_stderr("goose-antt: unknown --target (expected vulkan or metal)\n");
+                    exit(2);
+                }
+            } else {
+                pos_args.push(ai);
+            }
+            ai += 1;
+        }
+        if pos_args.len != 2 && pos_args.len != 3 {
+            write_stderr("goose-antt: compile-gpu expects [--target metal|vulkan] <kernels.goose> <out_shaders.goose> [verified-pkg]\n");
             exit(2);
         }
-        let opt_pkg: const u8[:] = if av.len == 5 { av[4] } else { "" };
-        if !compile_gpu_kernels(av[2], av[3], opt_pkg, report, err) {
+        let opt_pkg: const u8[:] = if pos_args.len == 3 { av[pos_args[2]] } else { "" };
+        if !compile_gpu_kernels_target(av[pos_args[0]], av[pos_args[1]], opt_pkg, is_metal, report, err) {
             var msg: u8[>..] = [];
             format(msg, "goose-antt: ", err, "\n");
             write_stderr(msg);

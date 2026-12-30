@@ -6,6 +6,10 @@
 // staging transfers, extracts SPIR-V directly from Goose's "GSHD" shader bundle,
 // and dispatches compute pipelines with zero window/UI creation.
 
+#ifdef __APPLE__
+#include "metal_compute.h"
+#else
+
 #define _POSIX_C_SOURCE 200112L
 #include <dlfcn.h>
 #include <stdint.h>
@@ -1018,3 +1022,5 @@ void goose_vk_shutdown(void) {
     g_dev = NULL; g_inst = NULL;
     if (g_vk_lib) { dlclose(g_vk_lib); g_vk_lib = NULL; }
 }
+
+#endif // !__APPLE__

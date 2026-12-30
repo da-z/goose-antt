@@ -807,6 +807,7 @@ fn emit_gpu_kernel_shader(
     pool: const AstPool&,
     fd: const FnDecl&,
     helpers_glsl: const u8[:],
+    is_metal: bool,
     out: u8[>..]&,
     err: u8[>..]&,
 ) -> bool {
@@ -855,7 +856,11 @@ fn emit_gpu_kernel_shader(
                     format(err, "compile-gpu: unsupported shared array elem type in ", fname);
                     return false;
                 }
-                format(shared_decls, "shared ", ety, " ", vname, "[", t.length, "];\n");
+                if is_metal {
+                    format(shared_decls, "    threadgroup ", ety, " ", vname, "[", t.length, "];\n");
+                } else {
+                    format(shared_decls, "shared ", ety, " ", vname, "[", t.length, "];\n");
+                }
             }
         }
     }
@@ -888,6 +893,135 @@ fn emit_gpu_kernel_shader(
 
     let uses_dp4a = find(body_glsl, "dotPacked4x8EXT(") >= 0;
     let uses_coop_mat = param_has_f16 || uses_dp4a || find(shared_decls, "float16_t") >= 0 || find(body_glsl, "coopmat<") >= 0 || find(body_glsl, "float16_t") >= 0 || find(body_glsl, "subgroupBarrier(") >= 0 || find(body_glsl, "subgroupAdd(") >= 0 || find(body_glsl, "subgroupMax(") >= 0;
+
+    if is_metal {
+        if find(body_glsl, ".length()") >= 0 {
+            format(err, "compile-gpu: --target metal does not support slice `.len` on device buffers in ", fname, " (pass length in a cfg u32 buffer)");
+            return false;
+        }
+        var msl_src: u8[>..] = [];
+        format(msl_src, "// WG: ", wg_x, " ", wg_y, " ", wg_z, "\n");
+        format(msl_src, "#include <metal_stdlib>\n");
+        format(msl_src, "#include <metal_simdgroup_matrix>\n");
+        format(msl_src, "using namespace metal;\n\n");
+        format(msl_src, "using float16_t = half;\n");
+        format(msl_src, "using vec4 = float4;\n");
+        format(msl_src, "using uvec4 = uint4;\n");
+        format(msl_src, "static inline float uintBitsToFloat(uint u) { return as_type<float>(u); }\n");
+        format(msl_src, "static inline uint floatBitsToUint(float f) { return as_type<uint>(f); }\n");
+        format(msl_src, "static inline float2 unpackHalf2x16(uint u) { return float2(as_type<half2>(u)); }\n");
+        format(msl_src, "static inline float inversesqrt(float x) { return rsqrt(x); }\n");
+        format(msl_src, "static inline int dotPacked4x8EXT(int a, int b) {\n");
+        format(msl_src, "    char4 va = as_type<char4>(a); char4 vb = as_type<char4>(b);\n");
+        format(msl_src, "    return int(va.x)*int(vb.x) + int(va.y)*int(vb.y) + int(va.z)*int(vb.z) + int(va.w)*int(vb.w);\n");
+        format(msl_src, "}\n");
+        format(msl_src, "template<typename T> static inline T subgroupAdd(T x) { return simd_sum(x); }\n");
+        format(msl_src, "template<typename T> static inline T subgroupMax(T x) { return simd_max(x); }\n");
+        format(msl_src, "static inline void subgroupBarrier() { simdgroup_barrier(mem_flags::mem_none); }\n");
+        format(msl_src, "static inline void barrier() { threadgroup_barrier(mem_flags::mem_threadgroup); }\n");
+        format(msl_src, "static inline void memoryBarrierBuffer() { threadgroup_barrier(mem_flags::mem_device); }\n");
+        format(msl_src, "constexpr constant int gl_ScopeSubgroup = 0;\n");
+        format(msl_src, "constexpr constant int gl_MatrixUseA = 0;\n");
+        format(msl_src, "constexpr constant int gl_MatrixUseB = 1;\n");
+        format(msl_src, "constexpr constant int gl_MatrixUseAccumulator = 2;\n");
+        format(msl_src, "constexpr constant int gl_CooperativeMatrixLayoutRowMajor = 0;\n");
+        format(msl_src, "constexpr constant int gl_CooperativeMatrixLayoutColumnMajor = 1;\n");
+        format(msl_src, "template<typename T, int Scope, int R, int C, int Use>\n");
+        format(msl_src, "struct coopmat {\n");
+        format(msl_src, "    simdgroup_matrix<T, 8, 8> m0, m1, m2, m3;\n");
+        format(msl_src, "    coopmat() thread = default;\n");
+        format(msl_src, "    explicit coopmat(T v) thread : m0(v), m1(v), m2(v), m3(v) {}\n");
+        format(msl_src, "};\n");
+        format(msl_src, "template<typename T, int Use>\n");
+        format(msl_src, "static inline void coopMatLoad(thread coopmat<T, 0, 16, 16, Use>& a, threadgroup const T* ptr, uint off, uint stride, int layout) {\n");
+        format(msl_src, "    if (layout == 0) {\n");
+        format(msl_src, "        simdgroup_load(a.m0, ptr + off, stride, ulong2(0, 0), false);\n");
+        format(msl_src, "        simdgroup_load(a.m1, ptr + off, stride, ulong2(8, 0), false);\n");
+        format(msl_src, "        simdgroup_load(a.m2, ptr + off, stride, ulong2(0, 8), false);\n");
+        format(msl_src, "        simdgroup_load(a.m3, ptr + off, stride, ulong2(8, 8), false);\n");
+        format(msl_src, "    } else {\n");
+        format(msl_src, "        simdgroup_load(a.m0, ptr + off + 0 * stride + 0, stride, ulong2(0, 0), true);\n");
+        format(msl_src, "        simdgroup_load(a.m1, ptr + off + 8 * stride + 0, stride, ulong2(0, 0), true);\n");
+        format(msl_src, "        simdgroup_load(a.m2, ptr + off + 0 * stride + 8, stride, ulong2(0, 0), true);\n");
+        format(msl_src, "        simdgroup_load(a.m3, ptr + off + 8 * stride + 8, stride, ulong2(0, 0), true);\n");
+        format(msl_src, "    }\n");
+        format(msl_src, "}\n");
+        format(msl_src, "template<typename T, int Use>\n");
+        format(msl_src, "static inline void coopMatLoad(thread coopmat<T, 0, 16, 16, Use>& a, const device T* ptr, uint off, uint stride, int layout) {\n");
+        format(msl_src, "    if (layout == 0) {\n");
+        format(msl_src, "        simdgroup_load(a.m0, ptr + off, stride, ulong2(0, 0), false);\n");
+        format(msl_src, "        simdgroup_load(a.m1, ptr + off, stride, ulong2(8, 0), false);\n");
+        format(msl_src, "        simdgroup_load(a.m2, ptr + off, stride, ulong2(0, 8), false);\n");
+        format(msl_src, "        simdgroup_load(a.m3, ptr + off, stride, ulong2(8, 8), false);\n");
+        format(msl_src, "    } else {\n");
+        format(msl_src, "        simdgroup_load(a.m0, ptr + off + 0 * stride + 0, stride, ulong2(0, 0), true);\n");
+        format(msl_src, "        simdgroup_load(a.m1, ptr + off + 8 * stride + 0, stride, ulong2(0, 0), true);\n");
+        format(msl_src, "        simdgroup_load(a.m2, ptr + off + 0 * stride + 8, stride, ulong2(0, 0), true);\n");
+        format(msl_src, "        simdgroup_load(a.m3, ptr + off + 8 * stride + 8, stride, ulong2(0, 0), true);\n");
+        format(msl_src, "    }\n");
+        format(msl_src, "}\n");
+        format(msl_src, "static inline coopmat<float, 0, 16, 16, 2> coopMatMulAdd(\n");
+        format(msl_src, "    coopmat<half, 0, 16, 16, 0> a, coopmat<half, 0, 16, 16, 1> b, coopmat<float, 0, 16, 16, 2> c) {\n");
+        format(msl_src, "    simdgroup_multiply_accumulate(c.m0, a.m0, b.m0, c.m0);\n");
+        format(msl_src, "    simdgroup_multiply_accumulate(c.m0, a.m1, b.m2, c.m0);\n");
+        format(msl_src, "    simdgroup_multiply_accumulate(c.m1, a.m0, b.m1, c.m1);\n");
+        format(msl_src, "    simdgroup_multiply_accumulate(c.m1, a.m1, b.m3, c.m1);\n");
+        format(msl_src, "    simdgroup_multiply_accumulate(c.m2, a.m2, b.m0, c.m2);\n");
+        format(msl_src, "    simdgroup_multiply_accumulate(c.m2, a.m3, b.m2, c.m2);\n");
+        format(msl_src, "    simdgroup_multiply_accumulate(c.m3, a.m2, b.m1, c.m3);\n");
+        format(msl_src, "    simdgroup_multiply_accumulate(c.m3, a.m3, b.m3, c.m3);\n");
+        format(msl_src, "    return c;\n");
+        format(msl_src, "}\n");
+        format(msl_src, "static inline void coopMatStore(coopmat<float, 0, 16, 16, 2> c, threadgroup float* ptr, uint off, uint stride, int layout) {\n");
+        format(msl_src, "    (void)layout;\n");
+        format(msl_src, "    simdgroup_store(c.m0, ptr + off, stride, ulong2(0, 0), false);\n");
+        format(msl_src, "    simdgroup_store(c.m1, ptr + off, stride, ulong2(8, 0), false);\n");
+        format(msl_src, "    simdgroup_store(c.m2, ptr + off, stride, ulong2(0, 8), false);\n");
+        format(msl_src, "    simdgroup_store(c.m3, ptr + off, stride, ulong2(8, 8), false);\n");
+        format(msl_src, "}\n");
+        format(msl_src, "static inline void coopMatStore(coopmat<float, 0, 16, 16, 2> c, device float* ptr, uint off, uint stride, int layout) {\n");
+        format(msl_src, "    (void)layout;\n");
+        format(msl_src, "    simdgroup_store(c.m0, ptr + off, stride, ulong2(0, 0), false);\n");
+        format(msl_src, "    simdgroup_store(c.m1, ptr + off, stride, ulong2(8, 0), false);\n");
+        format(msl_src, "    simdgroup_store(c.m2, ptr + off, stride, ulong2(0, 8), false);\n");
+        format(msl_src, "    simdgroup_store(c.m3, ptr + off, stride, ulong2(8, 8), false);\n");
+        format(msl_src, "}\n\n");
+        if helpers_glsl.len > 0 {
+            format(msl_src, helpers_glsl, "\n");
+        }
+        format(msl_src, "kernel void goose_main(\n");
+        var n_ro_m: i64 = 0;
+        for pi in 0..fd.params_len {
+            let p = pool.params[fd.params_off + pi];
+            if pool.types[p.ty].is_const { n_ro_m += 1; }
+        }
+        var ro_m: i64 = 0;
+        var rw_m: i64 = 0;
+        for pi in 0..fd.params_len {
+            let p = pool.params[fd.params_off + pi];
+            let pname = sym_str(pool.arena, p.name);
+            let t = pool.types[p.ty];
+            let ety, _ = glsl_scalar_type(pool, t.inner);
+            if t.is_const {
+                format(msl_src, "    const device ", ety, "* ", pname, " [[buffer(", ro_m, ")]],\n");
+                ro_m += 1;
+            } else {
+                format(msl_src, "    device ", ety, "* ", pname, " [[buffer(", n_ro_m + rw_m, ")]],\n");
+                rw_m += 1;
+            }
+        }
+        format(msl_src, "    uint3 gl_WorkGroupID [[threadgroup_position_in_grid]],\n");
+        format(msl_src, "    uint3 gl_LocalInvocationID [[thread_position_in_threadgroup]],\n");
+        format(msl_src, "    uint3 gl_GlobalInvocationID [[thread_position_in_grid]]\n");
+        format(msl_src, ") {\n");
+        format(msl_src, "    (void)gl_WorkGroupID; (void)gl_LocalInvocationID; (void)gl_GlobalInvocationID;\n");
+        if shared_decls.len > 0 {
+            format(msl_src, shared_decls);
+        }
+        format(msl_src, body_glsl, "}\n");
+        format(out, "let SHADER_", upper, ": const u8[:] = \"\"\"\n", msl_src, "\"\"\";\n\n");
+        return true;
+    }
 
     var ro_idx: i64 = 0;
     var rw_idx: i64 = 0;
@@ -1068,10 +1202,11 @@ fn emit_gpu_package(
     return true;
 }
 
-fn compile_gpu_kernels(
+fn compile_gpu_kernels_target(
     src_path: const u8[:],
     out_path: const u8[:],
     opt_pkg: const u8[:],
+    is_metal: bool,
     report: u8[>..]&,
     err: u8[>..]&,
 ) -> bool {
@@ -1116,8 +1251,12 @@ fn compile_gpu_kernels(
         if is_gpu_kernel_fn(pool, fd) {
             let smem_b, gok = check_gpu_kernel_safety(pool, fd, err);
             if !gok { return false; }
+            if is_metal && smem_b > 32768 {
+                format(err, "compile-gpu: kernel ", sym_str(pool.arena, fd.name), " uses ", smem_b, " B threadgroup memory (exceeds 32 KB Apple Silicon Metal limit)");
+                return false;
+            }
             if smem_b > max_smem { max_smem = smem_b; }
-            if !emit_gpu_kernel_shader(pool, fd, helpers_glsl, out, err) { return false; }
+            if !emit_gpu_kernel_shader(pool, fd, helpers_glsl, is_metal, out, err) { return false; }
             n_kernels += 1;
         }
     }
@@ -1130,6 +1269,18 @@ fn compile_gpu_kernels(
         format(err, "compile-gpu: failed to write ", out_path);
         return false;
     }
-    format(report, "compile-gpu: compiled ", n_kernels, " Goose GPU kernel(s) (+", n_verified, " AnTT-verified, +", n_helpers, " local helpers; gpu-check: ok, max SMEM ", max_smem, " B <= 48 KB) -> ", out_path, "\n");
+    let tgt_name: const u8[:] = if is_metal { "Metal MSL" } else { "Vulkan SPIR-V" };
+    let smem_lim: const u8[:] = if is_metal { "32 KB" } else { "48 KB" };
+    format(report, "compile-gpu: compiled ", n_kernels, " Goose GPU kernel(s) [", tgt_name, "] (+", n_verified, " AnTT-verified, +", n_helpers, " local helpers; gpu-check: ok, max SMEM ", max_smem, " B <= ", smem_lim, ") -> ", out_path, "\n");
     return true;
+}
+
+fn compile_gpu_kernels(
+    src_path: const u8[:],
+    out_path: const u8[:],
+    opt_pkg: const u8[:],
+    report: u8[>..]&,
+    err: u8[>..]&,
+) -> bool {
+    return compile_gpu_kernels_target(src_path, out_path, opt_pkg, false, report, err);
 }
