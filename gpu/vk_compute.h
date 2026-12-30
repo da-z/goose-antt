@@ -573,10 +573,10 @@ int64_t goose_vk_init(void) {
     g_xfer_cmd = all_cmds[8];
     g_cmd = g_cmds[0];
 
-    VkDescriptorPoolSize dps = { .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 32768 };
+    VkDescriptorPoolSize dps = { .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 65536 };
     VkDescriptorPoolCreateInfo dpci = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-        .maxSets = 4096, .poolSizeCount = 1, .pPoolSizes = &dps,
+        .maxSets = 8192, .poolSizeCount = 1, .pPoolSizes = &dps,
     };
     if (p_vkCreateDescriptorPool(g_dev, &dpci, NULL, &g_desc_pool) != VK_SUCCESS) return -7;
     return 0;
