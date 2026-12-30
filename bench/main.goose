@@ -711,6 +711,14 @@ fn parse_engine_output(
         var da: u8[>..] = []; format(da, "ed_sum=", token_after(line, "ed_sum=")); set_s64(diag_a, da);
         return true;
     }
+    if pkg == "sparse_flash" {
+        let gf, ok1 = parse_after(line, "ms (");
+        let er, ok2 = parse_after(line, "max_err=");
+        if !(ok1 && ok2) { return false; }
+        val_a = gf; err_a = er;
+        var da: u8[>..] = []; format(da, "o_sum=", token_after(line, "o_sum=")); set_s64(diag_a, da);
+        return true;
+    }
     return false;
 }
 
@@ -827,6 +835,7 @@ fn benchmark_engine(
     else if spec.pkg == "rkl2_sts" { unit_a = "G eff-vox-steps/s"; }
     else if spec.pkg == "cryo_bnb" { unit_a = "G eff-cmp/s"; }
     else if spec.pkg == "astar_align" { unit_a = "K reads/s"; }
+    else if spec.pkg == "sparse_flash" { unit_a = "G eff-FLOP/s"; }
 
     var m1 = MetricResult {
         benchmark: [], unit: [], threads_mt: mt_th,
@@ -857,7 +866,7 @@ fn benchmark_engine(
 // ---------------------------------------------------------------------------
 
 fn cmd_run(only: const u8[:], n_runs: i64, do_record: bool, label: const u8[:], strict: bool) -> i64 {
-    let specs: EngineSpec[28] = [
+    let specs: EngineSpec[29] = [
         EngineSpec { pkg: "dna_align", mt_threads: 16, metric_a: "dna_align:sw64", metric_b: "dna_align:myers64x8" },
         EngineSpec { pkg: "hodgkin_huxley", mt_threads: 16, metric_a: "hodgkin_huxley", metric_b: "" },
         EngineSpec { pkg: "molecular_dynamics", mt_threads: 8, metric_a: "molecular_dynamics", metric_b: "" },
@@ -886,6 +895,7 @@ fn cmd_run(only: const u8[:], n_runs: i64, do_record: bool, label: const u8[:], 
         EngineSpec { pkg: "rkl2_sts", mt_threads: 16, metric_a: "rkl2_sts", metric_b: "" },
         EngineSpec { pkg: "cryo_bnb", mt_threads: 16, metric_a: "cryo_bnb", metric_b: "" },
         EngineSpec { pkg: "astar_align", mt_threads: 16, metric_a: "astar_align", metric_b: "" },
+        EngineSpec { pkg: "sparse_flash", mt_threads: 16, metric_a: "sparse_flash", metric_b: "" },
     ];
 
     let cc = detect_cc();
