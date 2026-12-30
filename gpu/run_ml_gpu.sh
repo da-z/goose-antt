@@ -21,7 +21,8 @@ fi
 echo "=== 2. Compiling idiomatic Goose GPU kernels + AnTT-verified cores to SPIR-V ==="
 (cd "$ROOT" && \
     ./bin/goose-antt compile-gpu gpu/mnist_kernels.goose gpu/mnist_shaders.goose examples/goose_torch && \
-    ./bin/goose-antt compile-gpu gpu/nanogpt_kernels.goose gpu/nanogpt_shaders.goose examples/goose_torch)
+    ./bin/goose-antt compile-gpu gpu/nanogpt_kernels.goose gpu/nanogpt_shaders.goose examples/goose_torch && \
+    ./bin/goose-antt compile-gpu gpu/deepseek_kernels.goose gpu/deepseek_shaders.goose examples/goose_torch)
 
 echo "=== 3. Building & training MNIST (60K train, 10K test) on GPU ==="
 GOOSE_CC=clang "$ROOT/bin/goose" build "$ROOT/gpu/mnist_train_gpu.goose" -o "$BIN/mnist_gpu"
@@ -30,3 +31,7 @@ GOOSE_CC=clang "$ROOT/bin/goose" build "$ROOT/gpu/mnist_train_gpu.goose" -o "$BI
 echo "=== 4. Building & training Karpathy nanoGPT (Tiny Shakespeare) on GPU ==="
 GOOSE_CC=clang "$ROOT/bin/goose" build "$ROOT/gpu/nanogpt_gpu.goose" -o "$BIN/nanogpt_gpu"
 "$BIN/nanogpt_gpu"
+
+echo "=== 5. Building & training Mini-DeepSeek-V3 (MLA + Top-2 MoE + INT4 Decode) on GPU ==="
+GOOSE_CC=clang "$ROOT/bin/goose" build "$ROOT/gpu/deepseek_gpu.goose" -o "$BIN/deepseek_gpu"
+"$BIN/deepseek_gpu"

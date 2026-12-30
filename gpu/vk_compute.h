@@ -339,8 +339,8 @@ static void     (*p_vkCmdPipelineBarrier)(VkCommandBuffer, VkFlags, VkFlags, VkF
 static VkResult (*p_vkQueueSubmit)(VkQueue, uint32_t, const VkSubmitInfo*, VkFence);
 static VkResult (*p_vkQueueWaitIdle)(VkQueue);
 
-#define MAX_BUFS 256
-#define MAX_PIPES 128
+#define MAX_BUFS 1024
+#define MAX_PIPES 512
 
 typedef struct {
     VkBuffer buf;
@@ -558,10 +558,10 @@ int64_t goose_vk_init(void) {
     };
     if (p_vkAllocateCommandBuffers(g_dev, &cbai, &g_cmd) != VK_SUCCESS) return -6;
 
-    VkDescriptorPoolSize dps = { .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 2048 };
+    VkDescriptorPoolSize dps = { .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 8192 };
     VkDescriptorPoolCreateInfo dpci = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-        .maxSets = 256, .poolSizeCount = 1, .pPoolSizes = &dps,
+        .maxSets = 1024, .poolSizeCount = 1, .pPoolSizes = &dps,
     };
     if (p_vkCreateDescriptorPool(g_dev, &dpci, NULL, &g_desc_pool) != VK_SUCCESS) return -7;
     return 0;
