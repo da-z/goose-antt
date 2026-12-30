@@ -111,6 +111,38 @@ recursive fn expr_is_uint(pool: const AstPool&, eid: i64, uint_vars: const Sym[:
     return false;
 }
 
+recursive fn expr_is_int(pool: const AstPool&, eid: i64, int_vars: const Sym[:]) -> bool {
+    if eid == NO_ID || eid >= pool.exprs.len { return false; }
+    let e = pool.exprs[eid];
+    if e.kind == EX_INT { return true; }
+    if e.kind == EX_IDENT {
+        return is_uint_name(int_vars, pool, sym_str(pool.arena, e.sym));
+    }
+    if e.kind == EX_INDEX {
+        return expr_is_int(pool, e.a, int_vars);
+    }
+    if e.kind == EX_CAST {
+        let gt, ok = glsl_scalar_type(pool, e.b);
+        return ok && gt == "int";
+    }
+    if e.kind == EX_UNARY {
+        return expr_is_int(pool, e.a, int_vars);
+    }
+    if e.kind == EX_BINARY {
+        let op = sym_str(pool.arena, e.sym);
+        if op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=" || op == "&&" || op == "||" {
+            return false;
+        }
+        return expr_is_int(pool, e.a, int_vars) && expr_is_int(pool, e.b, int_vars);
+    }
+    if e.kind == EX_IF {
+        let then_e = pool.exprs[e.b];
+        let tv = if then_e.kind == EX_BLOCK && then_e.b == 0 && then_e.c != NO_ID { then_e.c } else { e.b };
+        return expr_is_int(pool, tv, int_vars);
+    }
+    return false;
+}
+
 recursive fn expr_is_vec4(pool: const AstPool&, eid: i64, vec4_vars: const Sym[:]) -> bool {
     if eid == NO_ID || eid >= pool.exprs.len { return false; }
     let e = pool.exprs[eid];
@@ -416,9 +448,11 @@ recursive fn emit_glsl_if_stmt(
     if_eid: i64,
     depth: i64,
     is_kernel: bool,
+    emit_return: bool,
     ret_is_uint: bool,
     fname: const u8[:],
     uint_vars: Sym[>..]&,
+    int_vars: Sym[>..]&,
     vec4_vars: Sym[>..]&,
     out: u8[>..]&,
     err: u8[>..]&,
@@ -431,22 +465,23 @@ recursive fn emit_glsl_if_stmt(
     format(out, "if (");
     if !emit_glsl_expr(pool, ex.a, false, uint_vars, out, err) { return false; }
     format(out, ") {\n");
-    if !emit_glsl_block_stmts(pool, ex.b, depth + 1, is_kernel, false, ret_is_uint, fname, uint_vars, vec4_vars, out, err) { return false; }
+    if !emit_glsl_block_stmts(pool, ex.b, depth + 1, is_kernel, emit_return, ret_is_uint, fname, uint_vars, int_vars, vec4_vars, out, err) { return false; }
     emit_indent(out, depth);
     if ex.c != NO_ID && ex.c < pool.exprs.len {
         let else_e = pool.exprs[ex.c];
         if else_e.kind == EX_BLOCK {
             format(out, "} else {\n");
-            if !emit_glsl_block_stmts(pool, ex.c, depth + 1, is_kernel, false, ret_is_uint, fname, uint_vars, vec4_vars, out, err) { return false; }
+            if !emit_glsl_block_stmts(pool, ex.c, depth + 1, is_kernel, emit_return, ret_is_uint, fname, uint_vars, int_vars, vec4_vars, out, err) { return false; }
             emit_indent(out, depth);
             format(out, "}\n");
         } else if else_e.kind == EX_IF {
             format(out, "} else ");
-            return emit_glsl_if_stmt(pool, ex.c, depth, is_kernel, ret_is_uint, fname, uint_vars, vec4_vars, out, err);
+            return emit_glsl_if_stmt(pool, ex.c, depth, is_kernel, emit_return, ret_is_uint, fname, uint_vars, int_vars, vec4_vars, out, err);
         } else {
             format(out, "} else {\n");
             emit_indent(out, depth + 1);
-            if !emit_glsl_expr(pool, ex.c, false, uint_vars, out, err) { return false; }
+            if emit_return { format(out, "return "); }
+            if !emit_glsl_expr(pool, ex.c, emit_return && ret_is_uint, uint_vars, out, err) { return false; }
             format(out, ";\n");
             emit_indent(out, depth);
             format(out, "}\n");
@@ -466,6 +501,7 @@ recursive fn emit_glsl_block_stmts(
     ret_is_uint: bool,
     fname: const u8[:],
     uint_vars: Sym[>..]&,
+    int_vars: Sym[>..]&,
     vec4_vars: Sym[>..]&,
     out: u8[>..]&,
     err: u8[>..]&,
@@ -476,6 +512,7 @@ recursive fn emit_glsl_block_stmts(
         return false;
     }
     let u_mark = uint_vars.len;
+    let i_mark = int_vars.len;
     let v_mark = vec4_vars.len;
     var ok_all = true;
     for si in 0..body.b {
@@ -495,6 +532,7 @@ recursive fn emit_glsl_block_stmts(
                 if vname.len > 0 && vname[0] == 's' {
                     let elem_ty, eok = glsl_scalar_type(pool, pool.types[st.ty].inner);
                     if eok && elem_ty == "uint" { uint_vars.push(vsym); }
+                    if eok && elem_ty == "int" { int_vars.push(vsym); }
                     if eok && elem_ty == "vec4" { vec4_vars.push(vsym); }
                     continue;
                 }
@@ -512,9 +550,11 @@ recursive fn emit_glsl_block_stmts(
                 let init_e = pool.exprs[st.a];
                 if init_e.kind == EX_BOOL { vty = "bool"; }
                 else if expr_is_uint(pool, st.a, uint_vars) { vty = "uint"; }
+                else if expr_is_int(pool, st.a, int_vars) { vty = "int"; }
                 else if expr_is_vec4(pool, st.a, vec4_vars) { vty = "vec4"; }
             }
             if vty == "uint" { uint_vars.push(vsym); }
+            if vty == "int" { int_vars.push(vsym); }
             if vty == "vec4" { vec4_vars.push(vsym); }
             emit_indent(out, depth);
             format(out, vty, " ", vname, " = ");
@@ -574,7 +614,7 @@ recursive fn emit_glsl_block_stmts(
                     break;
                 }
                 format(out, ") return;\n");
-                if !emit_glsl_block_stmts(pool, st.c, depth, is_kernel, false, ret_is_uint, fname, uint_vars, vec4_vars, out, err) {
+                if !emit_glsl_block_stmts(pool, st.c, depth, is_kernel, false, ret_is_uint, fname, uint_vars, int_vars, vec4_vars, out, err) {
                     uint_vars.resize(loop_u_mark, SYM_EMPTY);
                     ok_all = false;
                     break;
@@ -605,7 +645,7 @@ recursive fn emit_glsl_block_stmts(
                     }
                     format(out, "; ", vname, "++) {\n");
                 }
-                if !emit_glsl_block_stmts(pool, st.c, depth + 1, is_kernel, false, ret_is_uint, fname, uint_vars, vec4_vars, out, err) {
+                if !emit_glsl_block_stmts(pool, st.c, depth + 1, is_kernel, false, ret_is_uint, fname, uint_vars, int_vars, vec4_vars, out, err) {
                     uint_vars.resize(loop_u_mark, SYM_EMPTY);
                     ok_all = false;
                     break;
@@ -623,7 +663,7 @@ recursive fn emit_glsl_block_stmts(
                 if !emit_glsl_expr(pool, st.a, false, uint_vars, out, err) { ok_all = false; break; }
                 format(out, ") {\n");
             }
-            if !emit_glsl_block_stmts(pool, st.b, depth + 1, is_kernel, false, ret_is_uint, fname, uint_vars, vec4_vars, out, err) { ok_all = false; break; }
+            if !emit_glsl_block_stmts(pool, st.b, depth + 1, is_kernel, false, ret_is_uint, fname, uint_vars, int_vars, vec4_vars, out, err) { ok_all = false; break; }
             emit_indent(out, depth);
             format(out, "}\n");
         } else if st.kind == ST_CONTROL {
@@ -652,7 +692,7 @@ recursive fn emit_glsl_block_stmts(
             }
             if ex.kind == EX_IF {
                 emit_indent(out, depth);
-                if !emit_glsl_if_stmt(pool, st.a, depth, is_kernel, ret_is_uint, fname, uint_vars, vec4_vars, out, err) { ok_all = false; break; }
+                if !emit_glsl_if_stmt(pool, st.a, depth, is_kernel, false, ret_is_uint, fname, uint_vars, int_vars, vec4_vars, out, err) { ok_all = false; break; }
                 continue;
             }
             emit_indent(out, depth);
@@ -665,16 +705,21 @@ recursive fn emit_glsl_block_stmts(
         }
     }
     if ok_all && body.c != NO_ID {
+        let tail = pool.exprs[body.c];
         if !is_kernel && is_fn_root {
-            emit_indent(out, depth);
-            format(out, "return ");
-            if !emit_glsl_expr(pool, body.c, ret_is_uint, uint_vars, out, err) { ok_all = false; }
-            else { format(out, ";\n"); }
-        } else {
-            let tail = pool.exprs[body.c];
             if tail.kind == EX_IF {
                 emit_indent(out, depth);
-                if !emit_glsl_if_stmt(pool, body.c, depth, is_kernel, ret_is_uint, fname, uint_vars, vec4_vars, out, err) { ok_all = false; }
+                if !emit_glsl_if_stmt(pool, body.c, depth, is_kernel, true, ret_is_uint, fname, uint_vars, int_vars, vec4_vars, out, err) { ok_all = false; }
+            } else {
+                emit_indent(out, depth);
+                format(out, "return ");
+                if !emit_glsl_expr(pool, body.c, ret_is_uint, uint_vars, out, err) { ok_all = false; }
+                else { format(out, ";\n"); }
+            }
+        } else {
+            if tail.kind == EX_IF {
+                emit_indent(out, depth);
+                if !emit_glsl_if_stmt(pool, body.c, depth, is_kernel, false, ret_is_uint, fname, uint_vars, int_vars, vec4_vars, out, err) { ok_all = false; }
             } else {
                 emit_indent(out, depth);
                 if !emit_glsl_expr(pool, body.c, false, uint_vars, out, err) { ok_all = false; }
@@ -683,6 +728,7 @@ recursive fn emit_glsl_block_stmts(
         }
     }
     uint_vars.resize(u_mark, SYM_EMPTY);
+    int_vars.resize(i_mark, SYM_EMPTY);
     vec4_vars.resize(v_mark, SYM_EMPTY);
     return ok_all;
 }
@@ -691,6 +737,7 @@ fn emit_glsl_fn(pool: const AstPool&, fd: const FnDecl&, out: u8[>..]&, err: u8[
     let ret_ty, _ = glsl_scalar_type(pool, pool.type_ids[fd.rets_off]);
     let fname = sym_str(pool.arena, fd.name);
     var uint_vars: Sym[>..] = [];
+    var int_vars: Sym[>..] = [];
     var vec4_vars: Sym[>..] = [];
     format(out, ret_ty, " ", fname, "(");
     for pi in 0..fd.params_len {
@@ -698,6 +745,7 @@ fn emit_glsl_fn(pool: const AstPool&, fd: const FnDecl&, out: u8[>..]&, err: u8[
         let p = pool.params[fd.params_off + pi];
         let pt, _ = glsl_scalar_type(pool, p.ty);
         if pt == "uint" { uint_vars.push(p.name); }
+        if pt == "int" { int_vars.push(p.name); }
         if pt == "vec4" { vec4_vars.push(p.name); }
         format(out, pt, " ", sym_str(pool.arena, p.name));
     }
@@ -711,7 +759,7 @@ fn emit_glsl_fn(pool: const AstPool&, fd: const FnDecl&, out: u8[>..]&, err: u8[
         return true;
     }
 
-    if !emit_glsl_block_stmts(pool, fd.body_expr, 1, false, true, ret_ty == "uint", fname, uint_vars, vec4_vars, out, err) {
+    if !emit_glsl_block_stmts(pool, fd.body_expr, 1, false, true, ret_ty == "uint", fname, uint_vars, int_vars, vec4_vars, out, err) {
         return false;
     }
     format(out, "}\n\n");
@@ -783,6 +831,7 @@ fn emit_gpu_kernel_shader(
     }
 
     var uint_vars: Sym[>..] = [];
+    var int_vars: Sym[>..] = [];
     var vec4_vars: Sym[>..] = [];
     var param_has_f16 = false;
     for pi in 0..fd.params_len {
@@ -790,12 +839,13 @@ fn emit_gpu_kernel_shader(
         let t = pool.types[p.ty];
         let ety, _ = glsl_scalar_type(pool, t.inner);
         if ety == "uint" { uint_vars.push(p.name); }
+        if ety == "int" { int_vars.push(p.name); }
         if ety == "vec4" { vec4_vars.push(p.name); }
         if ety == "float16_t" { param_has_f16 = true; }
     }
 
     var body_glsl: u8[>..] = [];
-    if !emit_glsl_block_stmts(pool, fd.body_expr, 1, true, true, false, fname, uint_vars, vec4_vars, body_glsl, err) {
+    if !emit_glsl_block_stmts(pool, fd.body_expr, 1, true, true, false, fname, uint_vars, int_vars, vec4_vars, body_glsl, err) {
         return false;
     }
 
