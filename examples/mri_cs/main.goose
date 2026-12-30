@@ -469,48 +469,84 @@ fn main() {
     }
     let psnr_zf = compute_psnr(gt, x_old);
 
-    // Timed FISTA Compressed Sensing MRI reconstruction
+    // Pre-transpose k-space measurements & mask once so fwd-col-FFT + dc_step + inv-col-FFT
+    // fuse into one L2-resident `par for` (eliminating 2 transposes + 6 barriers per iter).
+    var yt_re: f32[>..] = []; yt_re.resize(n2, 0.0);
+    var yt_im: f32[>..] = []; yt_im.resize(n2, 0.0);
+    var mask_t: f32[>..] = []; mask_t.resize(n2, 0.0);
+    for r in 0..n {
+        for c in 0..n {
+            yt_re[c * n + r] = y_re[r * n + c];
+            yt_im[c * n + r] = y_im[r * n + c];
+            mask_t[c * n + r] = mask[r * n + c];
+        }
+    }
+
+    // Timed FISTA Compressed Sensing MRI reconstruction (4 fused `par for`s/iter, 2 transposes/iter)
     let rows_per_w = n / n_workers;
+    let fwd_scale: f32 = 0.5 / n;
+    let inv_scale: f32 = 2.0 / n;
     let tau: f32 = 0.008;
     let tv_lam: f32 = 0.12;
     let t0 = clock_ns();
     var tk: f64 = 1.0;
-    for _ in 0..n_iters {
-        // 1. Forward 2D FFT(z)
-        fft2d(z_re, z_im, tmp_re, tmp_im, bitrev, tw_re, tw_im, n, n_workers, false);
-        // 2. K-space data consistency projection
-        par for w in 0..n_workers {
-            let cre = z_re.chunk(w, n_workers);
-            let cim = z_im.chunk(w, n_workers);
-            let cyr = y_re.chunk(w, n_workers);
-            let cyi = y_im.chunk(w, n_workers);
-            let cmk = mask.chunk(w, n_workers);
-            dc_step_chunk(cre, cim, cyr, cyi, cmk);
-        }
-        // 3. Inverse 2D FFT -> image space
-        fft2d(z_re, z_im, tmp_re, tmp_im, bitrev, tw_re, tw_im, n, n_workers, true);
-        // 4. FISTA proximal step (2D Haar soft-threshold + TV + clamp + Nesterov momentum)
+
+    // Initial forward row FFT: z -> tmp
+    par for w in 0..n_workers {
+        let tre = tmp_re.chunk(w, n_workers);
+        let tim = tmp_im.chunk(w, n_workers);
+        let ore = z_re.chunk(w, n_workers);
+        let oim = z_im.chunk(w, n_workers);
+        fft_rows_chunk(tre, tim, ore, oim, bitrev, tw_re, tw_im, n, rows_per_w, 0, false, fwd_scale);
+    }
+    for iter in 0..n_iters {
         let tk_next = 0.5 * (1.0 + sqrt(1.0 + 4.0 * tk * tk));
         let beta = ((tk - 1.0) / tk_next) as f32;
         tk = tk_next;
+        let has_next = iter + 1 < n_iters;
+
+        // 1. Transpose tmp -> z
         par for w in 0..n_workers {
-            let xn = x_new.chunk(w, n_workers);
-            let zo = tmp_re.chunk(w, n_workers);
-            let xo = x_old.chunk(w, n_workers);
-            let gr = z_re.chunk(w, n_workers);
-            prox_fista_chunk(xn, zo, xo, gr, n, rows_per_w, tau, tv_lam, beta);
+            let ore = z_re.chunk(w, n_workers);
+            let oim = z_im.chunk(w, n_workers);
+            transpose_chunk(ore, oim, tmp_re, tmp_im, n, rows_per_w, w * rows_per_w);
         }
-        // Swap x_old <- x_new, z_re <- tmp_re, z_im <- 0
+        // 2. Fused col FFT + k-space data consistency + col IFFT (100% L2-resident!)
         par for w in 0..n_workers {
-            let xo = x_old.chunk(w, n_workers);
+            let tre = tmp_re.chunk(w, n_workers);
+            let tim = tmp_im.chunk(w, n_workers);
+            let ore = z_re.chunk(w, n_workers);
+            let oim = z_im.chunk(w, n_workers);
+            let cyr = yt_re.chunk(w, n_workers);
+            let cyi = yt_im.chunk(w, n_workers);
+            let cmk = mask_t.chunk(w, n_workers);
+            fft_rows_chunk(tre, tim, ore, oim, bitrev, tw_re, tw_im, n, rows_per_w, 0, false, 1.0);
+            dc_step_chunk(tre, tim, cyr, cyi, cmk);
+            fft_rows_chunk(ore, oim, tre, tim, bitrev, tw_re, tw_im, n, rows_per_w, 0, true, inv_scale);
+        }
+        // 3. Transpose z -> tmp
+        par for w in 0..n_workers {
+            let tre = tmp_re.chunk(w, n_workers);
+            let tim = tmp_im.chunk(w, n_workers);
+            transpose_chunk(tre, tim, z_re, z_im, n, rows_per_w, w * rows_per_w);
+        }
+        // 4. Fused row IFFT + FISTA Haar/TV proximal update + next-iter forward row FFT!
+        par for w in 0..n_workers {
+            let ore = z_re.chunk(w, n_workers);
+            let oim = z_im.chunk(w, n_workers);
             let xn = x_new.chunk(w, n_workers);
-            let zr = z_re.chunk(w, n_workers);
-            let zi = z_im.chunk(w, n_workers);
+            let xo = x_old.chunk(w, n_workers);
             let tr = tmp_re.chunk(w, n_workers);
+            let ti = tmp_im.chunk(w, n_workers);
+            fft_rows_chunk(ore, oim, tr, ti, bitrev, tw_re, tw_im, n, rows_per_w, 0, true, 1.0);
+            prox_fista_chunk(xn, tr, xo, ore, n, rows_per_w, tau, tv_lam, beta);
             simd for i in 0..xo.len {
                 xo[i] = xn[i];
-                zr[i] = tr[i];
-                zi[i] = 0.0;
+                ore[i] = tr[i];
+                oim[i] = 0.0;
+            }
+            if has_next {
+                fft_rows_chunk(tr, ti, ore, oim, bitrev, tw_re, tw_im, n, rows_per_w, 0, false, fwd_scale);
             }
         }
     }

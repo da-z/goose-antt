@@ -130,36 +130,36 @@
   <circle class="dot-lo" cx="447" cy="683" r="5"/>
   <text class="val" x="459" y="687">7.60x</text>
   <text class="dim" x="511" y="687">1829.1 to 13903.6 (16T)</text>
-  <text class="lbl" x="210" y="723" text-anchor="end">Tsunami shallow-water SWE</text>
-  <line class="stem" x1="224" y1="719" x2="445" y2="719"/>
-  <circle class="dot-lo" cx="445" cy="719" r="5"/>
-  <text class="val" x="457" y="723">7.54x</text>
-  <text class="dim" x="509" y="723">0.6 to 4.3 (16T)</text>
-  <text class="lbl" x="210" y="759" text-anchor="end">Liquid-biopsy ctDNA caller</text>
-  <line class="stem" x1="224" y1="755" x2="432" y2="755"/>
-  <circle class="dot-lo" cx="432" cy="755" r="5"/>
-  <text class="val" x="444" y="759">7.08x</text>
-  <text class="dim" x="496" y="759">883.1 to 6255.0 (16T)</text>
-  <text class="lbl" x="210" y="795" text-anchor="end">PME electrostatics + LJ</text>
-  <line class="stem" x1="224" y1="791" x2="428" y2="791"/>
-  <circle class="dot-lo" cx="428" cy="791" r="5"/>
-  <text class="val" x="440" y="795">6.95x</text>
-  <text class="dim" x="492" y="795">2.7 to 19.0 (16T)</text>
-  <text class="lbl" x="210" y="831" text-anchor="end">GATK Pair-HMM (f32[16])</text>
-  <line class="stem" x1="224" y1="827" x2="425" y2="827"/>
-  <circle class="dot-lo" cx="425" cy="827" r="5"/>
-  <text class="val" x="437" y="831">6.87x</text>
-  <text class="dim" x="489" y="831">17.8 to 122.3 (16T)</text>
-  <text class="lbl" x="210" y="867" text-anchor="end">mri_cs</text>
-  <line class="stem" x1="224" y1="863" x2="425" y2="863"/>
-  <circle class="dot-lo" cx="425" cy="863" r="5"/>
-  <text class="val" x="437" y="867">6.84x</text>
-  <text class="dim" x="489" y="867">45.7 to 312.8 (16T)</text>
-  <text class="lbl" x="210" y="903" text-anchor="end">protein_evo</text>
-  <line class="stem" x1="224" y1="899" x2="424" y2="899"/>
-  <circle class="dot-lo" cx="424" cy="899" r="5"/>
-  <text class="val" x="436" y="903">6.84x</text>
-  <text class="dim" x="488" y="903">26.1 to 178.3 (16T)</text>
+  <text class="lbl" x="210" y="723" text-anchor="end">protein_evo</text>
+  <line class="stem" x1="224" y1="719" x2="446" y2="719"/>
+  <circle class="dot-lo" cx="446" cy="719" r="5"/>
+  <text class="val" x="458" y="723">7.57x</text>
+  <text class="dim" x="510" y="723">34.3 to 259.3 (16T)</text>
+  <text class="lbl" x="210" y="759" text-anchor="end">Tsunami shallow-water SWE</text>
+  <line class="stem" x1="224" y1="755" x2="445" y2="755"/>
+  <circle class="dot-lo" cx="445" cy="755" r="5"/>
+  <text class="val" x="457" y="759">7.54x</text>
+  <text class="dim" x="509" y="759">0.6 to 4.3 (16T)</text>
+  <text class="lbl" x="210" y="795" text-anchor="end">mri_cs</text>
+  <line class="stem" x1="224" y1="791" x2="433" y2="791"/>
+  <circle class="dot-lo" cx="433" cy="791" r="5"/>
+  <text class="val" x="445" y="795">7.14x</text>
+  <text class="dim" x="497" y="795">51.5 to 367.9 (16T)</text>
+  <text class="lbl" x="210" y="831" text-anchor="end">Liquid-biopsy ctDNA caller</text>
+  <line class="stem" x1="224" y1="827" x2="432" y2="827"/>
+  <circle class="dot-lo" cx="432" cy="827" r="5"/>
+  <text class="val" x="444" y="831">7.08x</text>
+  <text class="dim" x="496" y="831">883.1 to 6255.0 (16T)</text>
+  <text class="lbl" x="210" y="867" text-anchor="end">PME electrostatics + LJ</text>
+  <line class="stem" x1="224" y1="863" x2="428" y2="863"/>
+  <circle class="dot-lo" cx="428" cy="863" r="5"/>
+  <text class="val" x="440" y="867">6.95x</text>
+  <text class="dim" x="492" y="867">2.7 to 19.0 (16T)</text>
+  <text class="lbl" x="210" y="903" text-anchor="end">GATK Pair-HMM (f32[16])</text>
+  <line class="stem" x1="224" y1="899" x2="425" y2="899"/>
+  <circle class="dot-lo" cx="425" cy="899" r="5"/>
+  <text class="val" x="437" y="903">6.87x</text>
+  <text class="dim" x="489" y="903">17.8 to 122.3 (16T)</text>
   <text class="lbl" x="210" y="939" text-anchor="end">Smith-Waterman (u8[64])</text>
   <line class="stem" x1="224" y1="935" x2="424" y2="935"/>
   <circle class="dot-lo" cx="424" cy="935" r="5"/>

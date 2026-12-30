@@ -53,3 +53,5 @@ timestamp,commit,label,cpu,benchmark,unit,threads_mt,t1_median,mt_median,c_t1_me
 2026-12-30T04:39:27Z,ded0eae-dirty,strip16-notail,AMD Ryzen 7 9800X3D 8-Core Processor,tsunami_swe,G cell-steps/s,16,0.570,4.300,0.620,4.080,0.000000000,vol=1851345.9
 2026-12-30T04:41:25Z,ded0eae-dirty,branchless-f2i-zmm,AMD Ryzen 7 9800X3D 8-Core Processor,ct_recon,G vox-proj/s,16,1.080,9.460,1.090,7.860,0.000000100,sum=16639.9
 2026-12-30T04:53:50Z,ded0eae-dirty,gromacs-4x8-gpack16,AMD Ryzen 7 9800X3D 8-Core Processor,molecular_dynamics,M atom-steps/s,8,17.920,117.630,18.350,116.640,0.000024000,|p|/N=0.0000000
+2026-12-30T05:09:38Z,c98b093-dirty,fused-par-4row,AMD Ryzen 7 9800X3D 8-Core Processor,protein_evo,G tri-mac/s,16,34.260,259.270,31.460,155.640,0.000000000,z_sum=215.5
+2026-12-30T05:12:11Z,c98b093-dirty,fused-4bar-mri,AMD Ryzen 7 9800X3D 8-Core Processor,mri_cs,M pix-iters/s,16,51.500,367.900,35.600,284.700,0.000000000,sum=64084.9
