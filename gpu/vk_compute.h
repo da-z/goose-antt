@@ -344,8 +344,8 @@ static void     (*p_vkCmdPipelineBarrier)(VkCommandBuffer, VkFlags, VkFlags, VkF
 static VkResult (*p_vkQueueSubmit)(VkQueue, uint32_t, const VkSubmitInfo*, VkFence);
 static VkResult (*p_vkQueueWaitIdle)(VkQueue);
 
-#define MAX_BUFS 1024
-#define MAX_PIPES 512
+#define MAX_BUFS 2048
+#define MAX_PIPES 2048
 
 typedef struct {
     VkBuffer buf;
@@ -567,10 +567,10 @@ int64_t goose_vk_init(void) {
     };
     if (p_vkAllocateCommandBuffers(g_dev, &cbai, &g_cmd) != VK_SUCCESS) return -6;
 
-    VkDescriptorPoolSize dps = { .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 8192 };
+    VkDescriptorPoolSize dps = { .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 32768 };
     VkDescriptorPoolCreateInfo dpci = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-        .maxSets = 1024, .poolSizeCount = 1, .pPoolSizes = &dps,
+        .maxSets = 4096, .poolSizeCount = 1, .pPoolSizes = &dps,
     };
     if (p_vkCreateDescriptorPool(g_dev, &dpci, NULL, &g_desc_pool) != VK_SUCCESS) return -7;
     return 0;
@@ -622,12 +622,12 @@ static inline int64_t goose_vk_buf_create_host(int64_t size_bytes) {
     return slot;
 }
 
-static int64_t transfer_buf(int64_t id, void* host_ptr, int64_t n_bytes, int to_gpu) {
-    if (!g_dev || !host_ptr || n_bytes <= 0 || id < 0 || id >= MAX_BUFS || !g_bufs[id].in_use) return -1;
-    if ((VkDeviceSize)n_bytes > g_bufs[id].size) return -1;
+static int64_t transfer_buf_at(int64_t id, int64_t dev_off_bytes, void* host_ptr, int64_t n_bytes, int to_gpu) {
+    if (!g_dev || !host_ptr || n_bytes <= 0 || dev_off_bytes < 0 || id < 0 || id >= MAX_BUFS || !g_bufs[id].in_use) return -1;
+    if ((VkDeviceSize)(dev_off_bytes + n_bytes) > g_bufs[id].size) return -1;
     if (g_bufs[id].mapped) {
-        if (to_gpu) memcpy(g_bufs[id].mapped, host_ptr, (size_t)n_bytes);
-        else memcpy(host_ptr, g_bufs[id].mapped, (size_t)n_bytes);
+        if (to_gpu) memcpy((uint8_t*)g_bufs[id].mapped + dev_off_bytes, host_ptr, (size_t)n_bytes);
+        else memcpy(host_ptr, (uint8_t*)g_bufs[id].mapped + dev_off_bytes, (size_t)n_bytes);
         return 0;
     }
     VkBuffer stg_b; VkDeviceMemory stg_m;
@@ -658,7 +658,11 @@ static int64_t transfer_buf(int64_t id, void* host_ptr, int64_t n_bytes, int to_
         p_vkFreeMemory(g_dev, stg_m, NULL);
         return -1;
     }
-    VkBufferCopy cp = { .srcOffset = 0, .dstOffset = 0, .size = (VkDeviceSize)n_bytes };
+    VkBufferCopy cp = {
+        .srcOffset = to_gpu ? 0 : (VkDeviceSize)dev_off_bytes,
+        .dstOffset = to_gpu ? (VkDeviceSize)dev_off_bytes : 0,
+        .size = (VkDeviceSize)n_bytes,
+    };
     if (to_gpu) p_vkCmdCopyBuffer(g_cmd, stg_b, g_bufs[id].buf, 1, &cp);
     else p_vkCmdCopyBuffer(g_cmd, g_bufs[id].buf, stg_b, 1, &cp);
     p_vkEndCommandBuffer(g_cmd);
@@ -676,8 +680,16 @@ static int64_t transfer_buf(int64_t id, void* host_ptr, int64_t n_bytes, int to_
     return (sr == VK_SUCCESS) ? 0 : -1;
 }
 
+static int64_t transfer_buf(int64_t id, void* host_ptr, int64_t n_bytes, int to_gpu) {
+    return transfer_buf_at(id, 0, host_ptr, n_bytes, to_gpu);
+}
+
 static inline int64_t goose_vk_upload_f32(int64_t id, sl_f32 data) {
     return transfer_buf(id, (void*)data.data, data.len * 4, 1);
+}
+
+static inline int64_t goose_vk_upload_f32_at(int64_t id, int64_t off_bytes, sl_f32 data) {
+    return transfer_buf_at(id, off_bytes, (void*)data.data, data.len * 4, 1);
 }
 
 static inline int64_t goose_vk_download_f32(int64_t id, sl_f32 data) {
@@ -686,6 +698,10 @@ static inline int64_t goose_vk_download_f32(int64_t id, sl_f32 data) {
 
 static inline int64_t goose_vk_upload_u32(int64_t id, sl_u32 data) {
     return transfer_buf(id, (void*)data.data, data.len * 4, 1);
+}
+
+static inline int64_t goose_vk_upload_u32_at(int64_t id, int64_t off_bytes, sl_u32 data) {
+    return transfer_buf_at(id, off_bytes, (void*)data.data, data.len * 4, 1);
 }
 
 static inline int64_t goose_vk_download_u32(int64_t id, sl_u32 data) {
