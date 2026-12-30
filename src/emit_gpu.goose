@@ -38,7 +38,7 @@ fn glsl_scalar_type(pool: const AstPool&, ty_id: i64) -> const u8[:], bool {
 fn is_glsl_eligible_fn(pool: const AstPool&, fd: const FnDecl&) -> bool {
     if fd.body_expr == NO_ID { return false; }
     if fd.rets_len != 1 { return false; }
-    let _, rok = glsl_scalar_type(pool, pool.params[fd.rets_off].ty);
+    let _, rok = glsl_scalar_type(pool, pool.type_ids[fd.rets_off]);
     if !rok { return false; }
     for pi in 0..fd.params_len {
         let p = pool.params[fd.params_off + pi];
@@ -683,7 +683,7 @@ recursive fn emit_glsl_block_stmts(
 }
 
 fn emit_glsl_fn(pool: const AstPool&, fd: const FnDecl&, out: u8[>..]&, err: u8[>..]&) -> bool {
-    let ret_ty, _ = glsl_scalar_type(pool, pool.params[fd.rets_off].ty);
+    let ret_ty, _ = glsl_scalar_type(pool, pool.type_ids[fd.rets_off]);
     let fname = sym_str(pool.arena, fd.name);
     var uint_vars: Sym[>..] = [];
     var vec4_vars: Sym[>..] = [];
