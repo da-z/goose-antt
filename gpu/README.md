@@ -21,11 +21,12 @@ Measured on an **NVIDIA GeForce RTX 5080** with **CUDA 13.5** (`nvcc -O3 -arch=n
 
 | Engine | AnTT-verified Goose GPU | Standard CUDA 13.5 (`-O3`) | Standard CUDA 13.5 (`--use_fast_math`) | Same-algo CUDA 13.5 (`--use_fast_math`) | Goose vs Std CUDA (`-O3` / `fast_math`) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| **Epidemic SEIR** (`7.65B` region-days) | **1,850.1 G reg-days/s** (`4.14 ms`) | 1,043.5 G/s (`7.34 ms`) | 1,232.5 G/s (`6.21 ms`) | 1,864.6 G/s (`4.11 ms`) | **1.77×** / **1.50×** (`0.99×` same-algo) |
-| **Hodgkin-Huxley** (`2.10B` neuron-steps) | **235.1 B neuron-steps/s** (`8.92 ms`) | 83.9 B/s (`25.01 ms`) | 189.5 B/s (`11.07 ms`) | 224.3 B/s (`9.35 ms`) | **2.80×** / **1.24×** (**1.05×** same-algo) |
-| **Quantum Chem Boys `F_0..F_4`** (`1.34B` quartets) | **526.7 G pts/s** (`2.55 ms`) | 299.0 G/s (`4.49 ms`) | 478.0 G/s (`2.81 ms`) | 516.9 G/s (`2.60 ms`) | **1.76×** / **1.10×** (**1.02×** same-algo) |
+| **Epidemic SEIR** (`7.65B` region-days) | **1,856.0 G reg-days/s** (`4.12 ms`) | 1,126.4 G/s (`6.80 ms`) | 1,258.9 G/s (`6.08 ms`) | 1,861.3 G/s (`4.11 ms`) | **1.65×** / **1.47×** (`1.00×` same-algo) |
+| **Hodgkin-Huxley** (`2.10B` neuron-steps) | **239.6 B neuron-steps/s** (`8.75 ms`) | 84.4 B/s (`24.84 ms`) | 200.6 B/s (`10.45 ms`) | 238.8 B/s (`8.78 ms`) | **2.84×** / **1.19×** (**1.00×** same-algo) |
+| **Quantum Chem Boys `F_0..F_4`** (`1.34B` quartets) | **526.6 G pts/s** (`2.55 ms`) | 275.0 G/s (`4.88 ms`) | 478.0 G/s (`2.81 ms`) | 516.9 G/s (`2.60 ms`) | **1.91×** / **1.10×** (**1.02×** same-algo) |
+| **Compressed Sensing MRI FISTA** (`512×512×32`, 4× accel, `PSNR: 24.74 -> 35.60 dB`) | **2,118.7 slices/s** (`0.47 ms/slice`) | 609.8 slices/s (`1.64 ms`, Radix-2 SMEM) | 1,833.1 slices/s (`0.55 ms`, cuFFT C2C) | 2,109.3 slices/s (`0.47 ms`, cuFFT R2C) | **3.47×** / **1.16× C2C** (**1.00× R2C**) |
 
-Checksums match to reported precision between AnTT-verified Goose GPU and same-algorithm CUDA (`r_sum64k = 63632.8`, `pk_sum64k = 13074.9`, `spk64k = 245760`, `sum16k = 287875.1`). Note that Goose GPU timings measure host `CLOCK_MONOTONIC` around `vkQueueSubmit` + `vkQueueWaitIdle` while CUDA uses device-side `cudaEventElapsedTime` (conservative toward CUDA). In Boys `F_0..F_4`, standard upward `erff` recursion also suffers catastrophic `f32` cancellation at small `t` (`sum16k = 421003.2`), whereas AnTT-verified `[6/6]` Padé + downward recursion is both 1.92× faster and numerically stable.
+Checksums match to reported precision between AnTT-verified Goose GPU and CUDA (`r_sum64k = 63632.8`, `pk_sum64k = 13074.9`, `spk64k = 245760`, `sum16k = 287875.1`, `mri_cs sum = 64129.5`). Note that Goose GPU timings measure host `CLOCK_MONOTONIC` around `vkQueueSubmit` + `vkQueueWaitIdle` while CUDA uses device-side `cudaEventElapsedTime` (conservative toward CUDA). In Boys `F_0..F_4`, standard upward `erff` recursion also suffers catastrophic `f32` cancellation at small `t` (`sum16k = 421003.2`), whereas AnTT-verified `[6/6]` Padé + downward recursion is both 1.91× faster and numerically stable.
 
 ## Running
 
