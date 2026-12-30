@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 1338" width="920" height="1338" role="img" aria-label="Multi-core scaling in pure Goose">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 1374" width="920" height="1374" role="img" aria-label="Multi-core scaling in pure Goose">
   <defs>
     <style>
       .paper { fill: #ffffff; }
@@ -23,27 +23,27 @@
       .dot-lo { fill: #64748b; }
     </style>
   </defs>
-  <rect class="paper" x="0" y="0" width="920" height="1338"/>
+  <rect class="paper" x="0" y="0" width="920" height="1374"/>
   <text class="title" x="24" y="36">Multi-core scaling in pure Goose</text>
   <text class="sub" x="24" y="57">Measured median speedup (MT / 1T) using Goose par for + AVX-512 simd for on AMD Ryzen 7 9800X3D 8-Core Processor</text>
-  <line class="zero" x1="224" y1="86" x2="224" y2="1280"/>
-  <text class="axis" x="224" y="1298" text-anchor="middle">0x</text>
-  <line class="grid" x1="282" y1="86" x2="282" y2="1280"/>
-  <text class="axis" x="282" y="1298" text-anchor="middle">2x</text>
-  <line class="grid" x1="341" y1="86" x2="341" y2="1280"/>
-  <text class="axis" x="341" y="1298" text-anchor="middle">4x</text>
-  <line class="grid" x1="400" y1="86" x2="400" y2="1280"/>
-  <text class="axis" x="400" y="1298" text-anchor="middle">6x</text>
-  <line class="ref-dash" x1="459" y1="86" x2="459" y2="1280"/>
-  <text class="axis" x="459" y="1298" text-anchor="middle">8x</text>
-  <line class="grid" x1="517" y1="86" x2="517" y2="1280"/>
-  <text class="axis" x="517" y="1298" text-anchor="middle">10x</text>
-  <line class="grid" x1="576" y1="86" x2="576" y2="1280"/>
-  <text class="axis" x="576" y="1298" text-anchor="middle">12x</text>
-  <line class="grid" x1="635" y1="86" x2="635" y2="1280"/>
-  <text class="axis" x="635" y="1298" text-anchor="middle">14x</text>
-  <line class="grid" x1="694" y1="86" x2="694" y2="1280"/>
-  <text class="axis" x="694" y="1298" text-anchor="middle">16x</text>
+  <line class="zero" x1="224" y1="86" x2="224" y2="1316"/>
+  <text class="axis" x="224" y="1334" text-anchor="middle">0x</text>
+  <line class="grid" x1="282" y1="86" x2="282" y2="1316"/>
+  <text class="axis" x="282" y="1334" text-anchor="middle">2x</text>
+  <line class="grid" x1="341" y1="86" x2="341" y2="1316"/>
+  <text class="axis" x="341" y="1334" text-anchor="middle">4x</text>
+  <line class="grid" x1="400" y1="86" x2="400" y2="1316"/>
+  <text class="axis" x="400" y="1334" text-anchor="middle">6x</text>
+  <line class="ref-dash" x1="459" y1="86" x2="459" y2="1316"/>
+  <text class="axis" x="459" y="1334" text-anchor="middle">8x</text>
+  <line class="grid" x1="517" y1="86" x2="517" y2="1316"/>
+  <text class="axis" x="517" y="1334" text-anchor="middle">10x</text>
+  <line class="grid" x1="576" y1="86" x2="576" y2="1316"/>
+  <text class="axis" x="576" y="1334" text-anchor="middle">12x</text>
+  <line class="grid" x1="635" y1="86" x2="635" y2="1316"/>
+  <text class="axis" x="635" y="1334" text-anchor="middle">14x</text>
+  <line class="grid" x1="694" y1="86" x2="694" y2="1316"/>
+  <text class="axis" x="694" y="1334" text-anchor="middle">16x</text>
   <text class="ref-lbl" x="459" y="80" text-anchor="middle">8 physical cores</text>
   <text class="lbl" x="210" y="111" text-anchor="end">Epidemic SEIR ensemble</text>
   <line class="stem-hi" x1="224" y1="107" x2="652" y2="107"/>
@@ -210,5 +210,10 @@
   <circle class="dot-lo" cx="390" cy="1259" r="5"/>
   <text class="val" x="402" y="1263">5.68x</text>
   <text class="dim" x="454" y="1263">19.7 to 112.1 (16T)</text>
-  <text class="foot" x="24" y="1324">Source: bench/results.csv. Blue dots exceed 8.0x (additional SMT throughput beyond 8 physical cores).</text>
+  <text class="lbl" x="210" y="1299" text-anchor="end">multigrid_3d</text>
+  <line class="stem" x1="224" y1="1295" x2="377" y2="1295"/>
+  <circle class="dot-lo" cx="377" cy="1295" r="5"/>
+  <text class="val" x="389" y="1299">5.21x</text>
+  <text class="dim" x="441" y="1299">24.9 to 129.8 (16T)</text>
+  <text class="foot" x="24" y="1360">Source: bench/results.csv. Blue dots exceed 8.0x (additional SMT throughput beyond 8 physical cores).</text>
 </svg>

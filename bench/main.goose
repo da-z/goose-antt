@@ -727,6 +727,14 @@ fn parse_engine_output(
         var da: u8[>..] = []; format(da, "pot_sum=", token_after(line, "pot_sum=")); set_s64(diag_a, da);
         return true;
     }
+    if pkg == "multigrid_3d" {
+        let gv, ok1 = parse_after(line, "ms (");
+        let er, ok2 = parse_after(line, "rel_res=");
+        if !(ok1 && ok2) { return false; }
+        val_a = gv; err_a = er;
+        var da: u8[>..] = []; format(da, "u_sum=", token_after(line, "u_sum=")); set_s64(diag_a, da);
+        return true;
+    }
     return false;
 }
 
@@ -845,6 +853,7 @@ fn benchmark_engine(
     else if spec.pkg == "astar_align" { unit_a = "K reads/s"; }
     else if spec.pkg == "sparse_flash" { unit_a = "G eff-FLOP/s"; }
     else if spec.pkg == "fmm_nbody" { unit_a = "G eff-pairs/s"; }
+    else if spec.pkg == "multigrid_3d" { unit_a = "G eff-vox-steps/s"; }
 
     var m1 = MetricResult {
         benchmark: [], unit: [], threads_mt: mt_th,
@@ -875,7 +884,7 @@ fn benchmark_engine(
 // ---------------------------------------------------------------------------
 
 fn cmd_run(only: const u8[:], n_runs: i64, do_record: bool, label: const u8[:], strict: bool) -> i64 {
-    let specs: EngineSpec[30] = [
+    let specs: EngineSpec[31] = [
         EngineSpec { pkg: "dna_align", mt_threads: 16, metric_a: "dna_align:sw64", metric_b: "dna_align:myers64x8" },
         EngineSpec { pkg: "hodgkin_huxley", mt_threads: 16, metric_a: "hodgkin_huxley", metric_b: "" },
         EngineSpec { pkg: "molecular_dynamics", mt_threads: 8, metric_a: "molecular_dynamics", metric_b: "" },
@@ -906,6 +915,7 @@ fn cmd_run(only: const u8[:], n_runs: i64, do_record: bool, label: const u8[:], 
         EngineSpec { pkg: "astar_align", mt_threads: 16, metric_a: "astar_align", metric_b: "" },
         EngineSpec { pkg: "sparse_flash", mt_threads: 16, metric_a: "sparse_flash", metric_b: "" },
         EngineSpec { pkg: "fmm_nbody", mt_threads: 16, metric_a: "fmm_nbody", metric_b: "" },
+        EngineSpec { pkg: "multigrid_3d", mt_threads: 16, metric_a: "multigrid_3d", metric_b: "" },
     ];
 
     let cc = detect_cc();
