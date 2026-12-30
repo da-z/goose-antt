@@ -25,3 +25,8 @@ timestamp,commit,label,cpu,benchmark,unit,threads_mt,t1_median,mt_median,c_t1_me
 2026-12-29T23:52:05Z,7e46d53-dirty,mont4-nr1,AMD Ryzen 7 9800X3D 8-Core Processor,tsunami_swe,G cell-steps/s,16,0.490,2.890,0.620,4.290,0.000000000,vol=1851345.9
 2026-12-30T00:09:27Z,b8f9b57-dirty,sota-beat-wfa2lib,AMD Ryzen 7 9800X3D 8-Core Processor,wfa_align:wfa2,K reads/s,16,652.000,5074.800,576.300,4057.700,0.000000000,wfa_sum=2079232
 2026-12-30T00:09:27Z,b8f9b57-dirty,sota-beat-wfa2lib,AMD Ryzen 7 9800X3D 8-Core Processor,wfa_align:chain,M anchors/s,16,108.100,1044.400,107.900,1003.400,0.000000000,chn_sum=131429632
+2026-12-30T00:18:07Z,2217a06-dirty,baseline,AMD Ryzen 7 9800X3D 8-Core Processor,seismic_fdtd,G cell-steps/s,16,0.600,1.710,0.710,2.680,0.000000000,ke=1.29
+2026-12-30T00:18:08Z,2217a06-dirty,baseline,AMD Ryzen 7 9800X3D 8-Core Processor,cardiac_mono,G vox-steps/s,16,1.150,7.530,3.180,20.700,0.000000000,u_sum=54315.5
+2026-12-30T00:19:04Z,2217a06-dirty,row-mont2,AMD Ryzen 7 9800X3D 8-Core Processor,cardiac_mono,G vox-steps/s,16,1.380,13.130,3.150,20.810,0.000000000,u_sum=54315.5
+2026-12-30T00:19:58Z,2217a06-dirty,row-hoist,AMD Ryzen 7 9800X3D 8-Core Processor,seismic_fdtd,G cell-steps/s,16,0.560,3.870,0.710,2.890,0.000000000,ke=1.29
+2026-12-30T00:23:33Z,2217a06-dirty,full-interior,AMD Ryzen 7 9800X3D 8-Core Processor,seismic_fdtd,G cell-steps/s,16,0.260,2.230,0.660,2.730,0.000000000,ke=1.34
