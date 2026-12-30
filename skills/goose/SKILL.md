@@ -99,6 +99,17 @@ Each `root struct` field gets its own data stack (with page-offset bases to prev
 - **Relative links and zero-copy serialization**: Use `T&<u32 in pool>` for relink-heavy structures (copyable, faster than self-relative on relinks) and `T&<u32>` for position-independent trees serializable via `to_bytes`/`bytes_of`/`from_bytes<T[>..]>` (which runs a full verifier on load). Use `slot_pool.alloc_with() { Node { ..., me: self } }` for in-place construction.
 - **`const for` / `const if` / `const assert`**: Specialization-time expansion over `fields<T>`, `variants<E>`, `types<...>`, and `[c1, c2, ...]` inside statements, struct constructors, and `match` arms. Untaken `const if` branches are not typechecked.
 
+### 6. Idiomatic library & framework API design (`::`, UFCS, trailing blocks)
+
+Goose has no runtime function pointers or boxed closure tables, so idiomatic libraries (e.g. `goose-http`, `plod`) turn control flow into zero-overhead compile-time inlined code:
+
+- **Module qualification & remote packages**: Prefer `pkg::symbol` (`http::Config`, `plod::serve`) over flat prefixed globals. Packages can be imported directly from git tags: `import plod from "github.com/kaitk/plod@v0.7.1";`.
+- **Struct default-rest syntax (`..`)**: Populate optional config fields with defaults via `http::Config { port: 8080, .. }`.
+- **UFCS method syntax**: Any function whose first parameter is `cx: Context&` (or `const Context&`) can be called as `cx.get("/hello/:name")`, giving ergonomic fluent APIs without classes.
+- **Zero-overhead `inline fn` trailing blocks (middleware & routes)**: Pass behavior as a trailing block (`inline fn get(cx: Context&, pat: const u8[:], body: fn()) { ... }`). Middleware wraps inner blocks (`cx.cors(cfg) { cx.routes() { cx => cx.get("/x") { ... }; }; }`) with zero boxing or dynamic dispatch. Use `return ... from <label>` (or `return` inside a route helper) for early exits like `cx.fail(status, code)`.
+- **Overload-based extractors & `const for` serialization**: Implement trait-like extractors (`cx.take<T>()`) by overloading `from_request(cx, _: const T?)` per type (resolved during monomorphization). Use `const for` over `fields<T>` for generic JSON/wire formatting without macros.
+- **Shared-nothing `thread_fn` workers**: Spawn OS workers via `thread_fn worker(cfg: Config)` (each worker owns its own state and communicates via channels/mail). Always build with `goose build` (not TinyCC `goose run`) when using threads.
+
 ## CLI and build workflow
 
 ```sh
