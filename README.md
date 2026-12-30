@@ -1,6 +1,6 @@
 # goose-antt
 
-**Formal verification bridge and zero-GLSL Vulkan 1.4 GPU shader compiler for [Goose](https://github.com/aardappel/goose) + [AnTT](https://github.com/da-z/blood-antt).**
+**Formal verification bridge and zero-GLSL Vulkan 1.4 GPU shader compiler for [Goose](https://github.com/aardappel/goose) + [AnTT](https://github.com/anthropics/rattle).**
 
 > **Looking for the 51 verified examples, 442 zero-axiom proofs, AVX-512 & RTX 5080 SOTA benchmarks, and SVG charts?**
 > They live in the companion repository: **[da-z/goose-antt-examples](https://github.com/da-z/goose-antt-examples)**.
@@ -45,6 +45,28 @@ GOOSE_CC=clang ./bin/goose build --simd native src/main.goose -o bin/goose-antt.
 ```
 
 `compile-gpu` runs `gpu-check` on every kernel before emitting SPIR-V and aborts if any barrier uniformity, SMEM size, bounds, or RAW/WAR race violation is detected.
+
+## How `compile-gpu` Works
+
+`compile-gpu` compiles pure-Goose compute kernels directly into embedded Vulkan 1.4 SPIR-V shader bundles (`GSHD`) with zero hand-written GLSL. The pipeline runs in five stages:
+
+1. **Parse & Typecheck (`src/lexer.goose`, `src/parser.goose`, `src/ast.goose`)** — Parses the kernel `.goose` file and any referenced verified core package (`path/to/verified_core`) into the native Goose AST. Every GPU kernel is valid Goose source that also passes `goose check`.
+2. **AnTT-Verified Helper Inlining (`src/emit_gpu.goose`)** — Pure helper functions proved in the AnTT core package (such as `llama_rmsnorm_denom`, `llama_rope_cos`, or quantization/bounds helpers) are automatically extracted and lowered into device helper functions, so the exact proved math runs inside the shader.
+3. **Static GPU Safety Verification (`src/gpu_check.goose`)** — Before emitting any code, `gpu-check` statically verifies every kernel:
+   - **Barrier & subgroup uniformity:** 2-pass fixed-point dataflow analysis tracks thread-divergent variables (`gpu_lx()`, `gpu_gx()`, etc.) across branches and loops, rejecting any `gpu_barrier()`, `gpu_mem_barrier()`, or `gpu_subgroup_*()` call under divergent control flow.
+   - **Shared memory (SMEM) bounds & budget:** Checks total `shared` allocation per workgroup (`<= 48 KB`), invocation count limits, and static array bounds.
+   - **SMEM RAW/WAR race detection:** Tracks read/write barrier epochs per shared array and rejects unprotected cross-thread Read-After-Write or Write-After-Read hazards.
+4. **GLSL 4.60 Lowering (`src/emit_gpu.goose`)** — Lowers the verified AST into GLSL 4.60 compute shaders with automatic Vulkan extension enablement:
+   - `gpu_workgroup(x, y, z)` -> `layout(local_size_x = ..., local_size_y = ..., local_size_z = ...) in;`
+   - `const T[:]` / `T[:]` / `distinct T[:]` -> `readonly` / `restrict` SSBO bindings (`layout(std430, binding = N)`)
+   - `var s...: T[N]` -> `shared T s...[N];`
+   - `UVec4` -> 128-bit coalesced `uvec4` loads/stores
+   - `gpu_subgroup_add` / `gpu_subgroup_max` -> `GL_KHR_shader_subgroup_arithmetic` (`subgroupAdd` / `subgroupMax`)
+   - `gpu_dp4a(a, b)` -> `GL_EXT_integer_dot_product` (`dotPacked4x8EXT(int(a), int(b))`)
+   - `gpu_unpack_f16_lo` / `hi` -> `unpackHalf2x16(...).x/.y`
+   - `gpu_mem_barrier()` -> `memoryBarrierBuffer(); barrier();`
+   - Cooperative matrix ops -> `GL_KHR_cooperative_matrix` (Tensor Cores)
+5. **SPIR-V Compilation & `GSHD` Embedding (`src/emit_gpu.goose`)** — Invokes `glslangValidator -V --target-env vulkan1.4` on each generated compute shader, packs the resulting SPIR-V words into a self-contained Goose module (`const SHADER_<NAME>: u32[...] = [...]`) with `GSHD` metadata, and deletes all temporary files. The host binary then loads these constants directly through `gpu/vk_compute.h` (`vk_pipe_create`).
 
 ### Run Core Regression Tests
 
