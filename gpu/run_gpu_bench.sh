@@ -7,8 +7,8 @@ BIN="/tmp/opencode/goose-gpu-bin"
 mkdir -p "$BIN"
 trap 'rm -rf "$BIN"' EXIT
 
-echo "=== 1. Emitting AnTT-verified GLSL 450 kernels from proved Goose ASTs ==="
-"$ROOT/bin/goose-antt" emit-gpu "$ROOT/examples/epi_seir" "$ROOT/gpu/epi_verified_glsl.goose"
+echo "=== 1. Compiling idiomatic Goose GPU kernels + AnTT-verified cores ==="
+"$ROOT/bin/goose-antt" compile-gpu "$ROOT/gpu/epi_seir_kernels.goose" "$ROOT/gpu/epi_seir_shaders.goose" "$ROOT/examples/epi_seir"
 "$ROOT/bin/goose-antt" emit-gpu "$ROOT/examples/hodgkin_huxley" "$ROOT/gpu/hh_verified_glsl.goose"
 "$ROOT/bin/goose-antt" emit-gpu "$ROOT/examples/quantum_chem" "$ROOT/gpu/qchem_verified_glsl.goose"
 

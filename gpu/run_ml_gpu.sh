@@ -17,8 +17,9 @@ if [ ! -f "/tmp/opencode/shakespeare/input.txt" ]; then
     curl -fsSL "https://raw.githubusercontent.com/karpathy/char-rnn/master/data/tinyshakespeare/input.txt" -o /tmp/opencode/shakespeare/input.txt
 fi
 
-echo "=== 2. Emitting AnTT-verified GLSL 450 kernels from examples/goose_torch ==="
+echo "=== 2. Compiling idiomatic Goose GPU kernels + AnTT-verified cores to SPIR-V ==="
 "$ROOT/bin/goose-antt" emit-gpu "$ROOT/examples/goose_torch" "$ROOT/gpu/torch_verified_glsl.goose"
+"$ROOT/bin/goose-antt" compile-gpu "$ROOT/gpu/nanogpt_kernels.goose" "$ROOT/gpu/nanogpt_shaders.goose" "$ROOT/examples/goose_torch"
 
 echo "=== 3. Building & training MNIST (60K train, 10K test) on GPU ==="
 GOOSE_CC=clang "$ROOT/bin/goose" build "$ROOT/gpu/mnist_train_gpu.goose" -o "$BIN/mnist_gpu"

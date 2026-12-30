@@ -7,7 +7,7 @@ import runner;
 import fuzz;
 import emit_gpu;
 
-const USAGE = "usage:\n  goose-antt emit <pkg-dir>\n  goose-antt verify <pkg-dir> [--no-cache] [--core|--no-core]\n  goose-antt audit <pkg-dir>\n  goose-antt fuzz <pkg-dir> [--max-mutants N] [--strict]\n  goose-antt emit-gpu <pkg-dir> <out.glsl>\n  goose-antt --help\n";
+const USAGE = "usage:\n  goose-antt emit <pkg-dir>\n  goose-antt verify <pkg-dir> [--no-cache] [--core|--no-core]\n  goose-antt audit <pkg-dir>\n  goose-antt fuzz <pkg-dir> [--max-mutants N] [--strict]\n  goose-antt emit-gpu <pkg-dir> <out.glsl>\n  goose-antt compile-gpu <kernels.goose> <out_shaders.goose> [verified-pkg]\n  goose-antt --help\n";
 
 fn main() {
     let av = args();
@@ -68,6 +68,22 @@ fn main() {
             exit(2);
         }
         if !emit_gpu_package(av[2], av[3], report, err) {
+            var msg: u8[>..] = [];
+            format(msg, "goose-antt: ", err, "\n");
+            write_stderr(msg);
+            exit(1);
+        }
+        write_stdout(report);
+        return;
+    }
+
+    if cmd == "compile-gpu" {
+        if av.len != 4 && av.len != 5 {
+            write_stderr("goose-antt: compile-gpu expects <kernels.goose> <out_shaders.goose> [verified-pkg]\n");
+            exit(2);
+        }
+        let opt_pkg: const u8[:] = if av.len == 5 { av[4] } else { "" };
+        if !compile_gpu_kernels(av[2], av[3], opt_pkg, report, err) {
             var msg: u8[>..] = [];
             format(msg, "goose-antt: ", err, "\n");
             write_stderr(msg);

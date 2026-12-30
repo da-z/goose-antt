@@ -9,55 +9,7 @@
 
 import std;
 import vk_compute;
-import epi_verified_glsl;
-
-let EPI_SHADER = embed_shader("comp", """
-#version 450
-layout(local_size_x = 256) in;
-layout(set = 0, binding = 0) readonly buffer BetaBuf    { float beta[]; };
-layout(set = 0, binding = 1) readonly buffer SigmaBuf   { float sigma[]; };
-layout(set = 0, binding = 2) readonly buffer GammaBuf   { float gamma[]; };
-layout(set = 0, binding = 3) readonly buffer NuBuf      { float nu[]; };
-layout(set = 0, binding = 4) readonly buffer ContactBuf { float contact[]; };
-layout(set = 0, binding = 5) readonly buffer VaxEffBuf  { float vax_eff[]; };
-layout(set = 1, binding = 0) buffer OutRBuf             { float r_out[]; };
-layout(set = 1, binding = 1) buffer OutPkBuf            { float pk_out[]; };
-""", VERIFIED_GLSL, """
-void main() {
-    uint i = gl_GlobalInvocationID.x;
-
-    float dt = 1.0;
-    float s = 0.99609375, e = 0.001953125, ic = 0.001953125, r = 0.0, pk = ic;
-
-    // Loop-invariant precomputation using AnTT-verified kernels:
-    float b_eff = epi_foi(beta[i], 1.0, contact[i], vax_eff[i]);
-    float pei = epi_prob_step(sigma[i], dt);
-    float pir = epi_prob_step(gamma[i], dt);
-    float pvx = epi_prob_step(nu[i], dt);
-
-    // 365 days completely register-resident (1 scenario/thread -> max SM occupancy).
-    // AnTT `epi_flow` proves 0 <= flow <= comp, so all 6 clamps per day are
-    // mathematically redundant and eliminated (zero FMNMX, zero branch divergence).
-    for (int d = 0; d < 365; d++) {
-        float lam = b_eff * ic;
-        float p_inf = epi_prob_step(lam, dt);
-        float ne = epi_flow(s, p_inf);
-        float s_rem = s - ne;
-        float vf = epi_flow(s_rem, pvx);
-        float ni = epi_flow(e, pei);
-        float nr = epi_flow(ic, pir);
-
-        s = s_rem - vf;
-        e = (e - ni) + ne;
-        ic = (ic - nr) + ni;
-        r = r + nr + vf;
-        pk = max(pk, ic);
-    }
-
-    r_out[i] = r;
-    pk_out[i] = pk;
-}
-""");
+import epi_seir_shaders;
 
 fn main() {
     if vk_init() != 0 { print("vk_init failed"); exit(1); }
@@ -101,7 +53,7 @@ fn main() {
     let _ = vk_upload_f32(b_contact, contact);
     let _ = vk_upload_f32(b_vax, vax_eff);
 
-    let pipe = vk_pipe_create(EPI_SHADER, 6, 2);
+    let pipe = vk_pipe_create(SHADER_EPI_SEIR_STEP, 6, 2);
     if pipe < 0 { print("vk_pipe_create failed"); exit(2); }
     let ro: i64[6] = [b_beta, b_sigma, b_gamma, b_nu, b_contact, b_vax];
     let rw: i64[2] = [b_r, b_pk];

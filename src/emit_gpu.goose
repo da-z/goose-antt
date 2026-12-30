@@ -1,9 +1,14 @@
-// AnTT-verified Goose-to-GLSL 450 GPU kernel emitter (`goose-antt emit-gpu`).
+// AnTT-verified Goose-to-GLSL 450 GPU compiler (`goose-antt emit-gpu` & `compile-gpu`).
 //
-// Lowers pure scalar contracted functions from a verified package's `*_core.goose`
-// files directly from the parsed Goose AST into GLSL 450 functions, providing a
-// single formally verified source of truth shared between `antt-core`, CPU AVX-512,
-// and Vulkan 1.4 SPIR-V compute shaders compiled by Goose's `embed_shader`.
+// Two modes:
+//   1. `emit-gpu <pkg-dir> <out.glsl|.goose>`:
+//      Lowers pure scalar contracted functions from a verified package's `*_core.goose`
+//      files directly from the parsed Goose AST into GLSL 450 helper functions.
+//   2. `compile-gpu <kernels.goose> <out_shaders.goose> [verified-pkg]`:
+//      Compiles idiomatic Goose GPU compute kernels (using `par for`, `const T[:]` /
+//      `T[:]` slice bindings, `Vec4`, `gpu_lang` workgroup intrinsics, and shared
+//      arrays) + optional AnTT-verified helper functions into a Goose module of
+//      `let SHADER_<NAME> = embed_shader("comp", """...""");` Vulkan SPIR-V shaders.
 
 import std;
 import strbuf;
@@ -21,6 +26,7 @@ fn glsl_scalar_type(pool: const AstPool&, ty_id: i64) -> const u8[:], bool {
     if name == "i32" { return "int", true; }
     if name == "u32" { return "uint", true; }
     if name == "bool" { return "bool", true; }
+    if name == "Vec4" { return "vec4", true; }
     return "", false;
 }
 
@@ -37,14 +43,106 @@ fn is_glsl_eligible_fn(pool: const AstPool&, fd: const FnDecl&) -> bool {
     return true;
 }
 
-recursive fn emit_glsl_expr(pool: const AstPool&, eid: i64, out: u8[>..]&, err: u8[>..]&) -> bool {
+fn is_gpu_kernel_fn(pool: const AstPool&, fd: const FnDecl&) -> bool {
+    if fd.body_expr == NO_ID || fd.rets_len != 0 || fd.params_len == 0 { return false; }
+    for pi in 0..fd.params_len {
+        let p = pool.params[fd.params_off + pi];
+        if p.ty == NO_ID || p.ty >= pool.types.len { return false; }
+        let t = pool.types[p.ty];
+        if t.kind != TY_SLICE { return false; }
+        let _, ok = glsl_scalar_type(pool, t.inner);
+        if !ok { return false; }
+    }
+    return true;
+}
+
+fn is_uint_name(uint_vars: const Sym[:], pool: const AstPool&, name: const u8[:]) -> bool {
+    for s in uint_vars {
+        if sym_str(pool.arena, s) == name { return true; }
+    }
+    return false;
+}
+
+fn is_vec4_name(vec4_vars: const Sym[:], pool: const AstPool&, name: const u8[:]) -> bool {
+    for s in vec4_vars {
+        if sym_str(pool.arena, s) == name { return true; }
+    }
+    return false;
+}
+
+recursive fn expr_is_uint(pool: const AstPool&, eid: i64, uint_vars: const Sym[:]) -> bool {
+    if eid == NO_ID || eid >= pool.exprs.len { return false; }
+    let e = pool.exprs[eid];
+    if e.kind == EX_IDENT {
+        return is_uint_name(uint_vars, pool, sym_str(pool.arena, e.sym));
+    }
+    if e.kind == EX_FIELD {
+        return sym_str(pool.arena, e.sym) == "len";
+    }
+    if e.kind == EX_INDEX {
+        return expr_is_uint(pool, e.a, uint_vars);
+    }
+    if e.kind == EX_CAST {
+        let gt, ok = glsl_scalar_type(pool, e.b);
+        return ok && gt == "uint";
+    }
+    if e.kind == EX_CALL && e.a != NO_ID && pool.exprs[e.a].kind == EX_IDENT {
+        let cname = sym_str(pool.arena, pool.exprs[e.a].sym);
+        return cname == "gpu_wg_x" || cname == "gpu_wg_y" || cname == "gpu_wg_z"
+            || cname == "gpu_lx" || cname == "gpu_ly" || cname == "gpu_gid_x";
+    }
+    if e.kind == EX_BINARY {
+        let op = sym_str(pool.arena, e.sym);
+        if op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=" || op == "&&" || op == "||" {
+            return false;
+        }
+        return expr_is_uint(pool, e.a, uint_vars) || expr_is_uint(pool, e.b, uint_vars);
+    }
+    if e.kind == EX_IF {
+        let then_e = pool.exprs[e.b];
+        let tv = if then_e.kind == EX_BLOCK && then_e.b == 0 && then_e.c != NO_ID { then_e.c } else { e.b };
+        return expr_is_uint(pool, tv, uint_vars);
+    }
+    return false;
+}
+
+recursive fn expr_is_vec4(pool: const AstPool&, eid: i64, vec4_vars: const Sym[:]) -> bool {
+    if eid == NO_ID || eid >= pool.exprs.len { return false; }
+    let e = pool.exprs[eid];
+    if e.kind == EX_IDENT {
+        return is_vec4_name(vec4_vars, pool, sym_str(pool.arena, e.sym));
+    }
+    if e.kind == EX_INDEX {
+        return expr_is_vec4(pool, e.a, vec4_vars);
+    }
+    if e.kind == EX_CALL && e.a != NO_ID && pool.exprs[e.a].kind == EX_IDENT {
+        let cname = sym_str(pool.arena, pool.exprs[e.a].sym);
+        return cname == "vec4" || cname == "vec4_splat" || cname == "vec4_add" || cname == "vec4_sub"
+            || cname == "vec4_mul" || cname == "vec4_div" || cname == "vec4_scale" || cname == "vec4_fma"
+            || cname == "vec4_abs" || cname == "vec4_sqrt" || cname == "gelu4" || cname == "gelu_bwd4";
+    }
+    return false;
+}
+
+recursive fn emit_glsl_expr(
+    pool: const AstPool&,
+    eid: i64,
+    want_uint: bool,
+    uint_vars: const Sym[:],
+    out: u8[>..]&,
+    err: u8[>..]&,
+) -> bool {
     if eid == NO_ID || eid >= pool.exprs.len {
         format(err, "emit-gpu: invalid expr id");
         return false;
     }
     let e = pool.exprs[eid];
     if e.kind == EX_INT {
-        format(out, e.int_val);
+        if want_uint && e.int_val >= 0 {
+            format(out, e.int_val, "u");
+        } else {
+            format(out, e.int_val);
+        }
         return true;
     }
     if e.kind == EX_FLOAT {
@@ -59,59 +157,162 @@ recursive fn emit_glsl_expr(pool: const AstPool&, eid: i64, out: u8[>..]&, err: 
         format(out, sym_str(pool.arena, e.sym));
         return true;
     }
+    if e.kind == EX_FIELD {
+        let fname = sym_str(pool.arena, e.sym);
+        if fname == "len" {
+            format(out, "uint(");
+            if !emit_glsl_expr(pool, e.a, false, uint_vars, out, err) { return false; }
+            format(out, ".length())");
+            return true;
+        }
+        if !emit_glsl_expr(pool, e.a, false, uint_vars, out, err) { return false; }
+        format(out, ".", fname);
+        return true;
+    }
+    if e.kind == EX_INDEX {
+        if !emit_glsl_expr(pool, e.a, false, uint_vars, out, err) { return false; }
+        format(out, "[");
+        if !emit_glsl_expr(pool, e.b, true, uint_vars, out, err) { return false; }
+        format(out, "]");
+        return true;
+    }
     if e.kind == EX_UNARY {
         format(out, "(", sym_str(pool.arena, e.sym));
-        if !emit_glsl_expr(pool, e.a, out, err) { return false; }
+        if !emit_glsl_expr(pool, e.a, want_uint, uint_vars, out, err) { return false; }
         format(out, ")");
         return true;
     }
     if e.kind == EX_BINARY {
+        let op = sym_str(pool.arena, e.sym);
+        let side_u = want_uint || expr_is_uint(pool, e.a, uint_vars) || expr_is_uint(pool, e.b, uint_vars);
         format(out, "(");
-        if !emit_glsl_expr(pool, e.a, out, err) { return false; }
-        format(out, " ", sym_str(pool.arena, e.sym), " ");
-        if !emit_glsl_expr(pool, e.b, out, err) { return false; }
+        if !emit_glsl_expr(pool, e.a, side_u, uint_vars, out, err) { return false; }
+        format(out, " ", op, " ");
+        if !emit_glsl_expr(pool, e.b, side_u, uint_vars, out, err) { return false; }
         format(out, ")");
         return true;
     }
     if e.kind == EX_CAST {
         let gt, ok = glsl_scalar_type(pool, e.b);
         if !ok {
-            format(err, "emit-gpu: unsupported cast target");
+            format(err, "emit-gpu: unsupported cast target at line ", e.line);
             return false;
         }
         format(out, gt, "(");
-        if !emit_glsl_expr(pool, e.a, out, err) { return false; }
+        if !emit_glsl_expr(pool, e.a, gt == "uint", uint_vars, out, err) { return false; }
         format(out, ")");
         return true;
     }
     if e.kind == EX_CALL {
         if e.a == NO_ID || pool.exprs[e.a].kind != EX_IDENT {
-            format(err, "emit-gpu: unsupported non-identifier callee");
+            format(err, "emit-gpu: unsupported non-identifier callee at line ", e.line);
             return false;
         }
         let cname = sym_str(pool.arena, pool.exprs[e.a].sym);
+        // Zero-arg GPU thread/workgroup intrinsics
+        if cname == "gpu_wg_x" && e.list_len == 0 { format(out, "gl_WorkGroupID.x"); return true; }
+        if cname == "gpu_wg_y" && e.list_len == 0 { format(out, "gl_WorkGroupID.y"); return true; }
+        if cname == "gpu_wg_z" && e.list_len == 0 { format(out, "gl_WorkGroupID.z"); return true; }
+        if cname == "gpu_lx" && e.list_len == 0 { format(out, "gl_LocalInvocationID.x"); return true; }
+        if cname == "gpu_ly" && e.list_len == 0 { format(out, "gl_LocalInvocationID.y"); return true; }
+        if cname == "gpu_gid_x" && e.list_len == 0 { format(out, "gl_GlobalInvocationID.x"); return true; }
+        // Vec4 operators
+        if (cname == "vec4_add" || cname == "vec4_sub" || cname == "vec4_mul" || cname == "vec4_div" || cname == "vec4_scale") && e.list_len == 2 {
+            let op = if cname == "vec4_add" { " + " }
+                else if cname == "vec4_sub" { " - " }
+                else if cname == "vec4_div" { " / " }
+                else { " * " };
+            format(out, "(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, op);
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 1], false, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
+        if cname == "vec4_fma" && e.list_len == 3 {
+            format(out, "(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 2], false, uint_vars, out, err) { return false; }
+            format(out, " + (");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, " * ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 1], false, uint_vars, out, err) { return false; }
+            format(out, "))");
+            return true;
+        }
+        if cname == "vec4_splat" && e.list_len == 1 {
+            format(out, "vec4(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
+        if cname == "vec4_dot" && e.list_len == 2 {
+            format(out, "dot(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 1], false, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
+        if (cname == "vec4_abs" || cname == "gpu_abs") && e.list_len == 1 {
+            format(out, "abs(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
+        if (cname == "vec4_sqrt" || cname == "gpu_sqrt") && e.list_len == 1 {
+            format(out, "sqrt(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
+        if cname == "gpu_rsqrt" && e.list_len == 1 {
+            format(out, "inversesqrt(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
+        if cname == "gpu_exp" && e.list_len == 1 {
+            format(out, "exp(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
+        if cname == "gpu_log" && e.list_len == 1 {
+            format(out, "log(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
+        if (cname == "gpu_pow" || cname == "gpu_max" || cname == "gpu_min") && e.list_len == 2 {
+            let fn_g = if cname == "gpu_pow" { "pow(" } else if cname == "gpu_max" { "max(" } else { "min(" };
+            format(out, fn_g);
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 1], false, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
         if (cname == "mul_add" || cname == "fma") && e.list_len == 3 {
             format(out, "((");
-            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], out, err) { return false; }
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
             format(out, " * ");
-            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 1], out, err) { return false; }
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 1], false, uint_vars, out, err) { return false; }
             format(out, ") + ");
-            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 2], out, err) { return false; }
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 2], false, uint_vars, out, err) { return false; }
             format(out, ")");
             return true;
         }
         format(out, cname, "(");
         for i in 0..e.list_len {
             if i > 0 { format(out, ", "); }
-            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + i], out, err) { return false; }
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + i], false, uint_vars, out, err) { return false; }
         }
         format(out, ")");
         return true;
     }
     if e.kind == EX_IF {
-        // Pure expression-level if/else -> GLSL ternary ((c) ? (t) : (e))
         if e.b == NO_ID || e.b >= pool.exprs.len || e.c == NO_ID || e.c >= pool.exprs.len {
-            format(err, "emit-gpu: if expression missing valid then/else branch");
+            format(err, "emit-gpu: if expression missing valid then/else branch at line ", e.line);
             return false;
         }
         let then_e = pool.exprs[e.b];
@@ -119,11 +320,11 @@ recursive fn emit_glsl_expr(pool: const AstPool&, eid: i64, out: u8[>..]&, err: 
         let else_e = pool.exprs[e.c];
         let else_val = if else_e.kind == EX_BLOCK && else_e.b == 0 && else_e.c != NO_ID { else_e.c } else { e.c };
         format(out, "((");
-        if !emit_glsl_expr(pool, e.a, out, err) { return false; }
+        if !emit_glsl_expr(pool, e.a, false, uint_vars, out, err) { return false; }
         format(out, ") ? (");
-        if !emit_glsl_expr(pool, then_val, out, err) { return false; }
+        if !emit_glsl_expr(pool, then_val, want_uint, uint_vars, out, err) { return false; }
         format(out, ") : (");
-        if !emit_glsl_expr(pool, else_val, out, err) { return false; }
+        if !emit_glsl_expr(pool, else_val, want_uint, uint_vars, out, err) { return false; }
         format(out, "))");
         return true;
     }
@@ -131,14 +332,288 @@ recursive fn emit_glsl_expr(pool: const AstPool&, eid: i64, out: u8[>..]&, err: 
     return false;
 }
 
+fn emit_indent(out: u8[>..]&, depth: i64) {
+    for _ in 0..depth { format(out, "    "); }
+}
+
+recursive fn emit_glsl_if_stmt(
+    pool: const AstPool&,
+    if_eid: i64,
+    depth: i64,
+    is_kernel: bool,
+    ret_is_uint: bool,
+    fname: const u8[:],
+    uint_vars: Sym[>..]&,
+    vec4_vars: Sym[>..]&,
+    out: u8[>..]&,
+    err: u8[>..]&,
+) -> bool {
+    let ex = pool.exprs[if_eid];
+    if ex.kind != EX_IF || ex.b == NO_ID || ex.b >= pool.exprs.len {
+        format(err, "emit-gpu: invalid if statement in ", fname, " at line ", ex.line);
+        return false;
+    }
+    format(out, "if (");
+    if !emit_glsl_expr(pool, ex.a, false, uint_vars, out, err) { return false; }
+    format(out, ") {\n");
+    if !emit_glsl_block_stmts(pool, ex.b, depth + 1, is_kernel, false, ret_is_uint, fname, uint_vars, vec4_vars, out, err) { return false; }
+    emit_indent(out, depth);
+    if ex.c != NO_ID && ex.c < pool.exprs.len {
+        let else_e = pool.exprs[ex.c];
+        if else_e.kind == EX_BLOCK {
+            format(out, "} else {\n");
+            if !emit_glsl_block_stmts(pool, ex.c, depth + 1, is_kernel, false, ret_is_uint, fname, uint_vars, vec4_vars, out, err) { return false; }
+            emit_indent(out, depth);
+            format(out, "}\n");
+        } else if else_e.kind == EX_IF {
+            format(out, "} else ");
+            return emit_glsl_if_stmt(pool, ex.c, depth, is_kernel, ret_is_uint, fname, uint_vars, vec4_vars, out, err);
+        } else {
+            format(out, "} else {\n");
+            emit_indent(out, depth + 1);
+            if !emit_glsl_expr(pool, ex.c, false, uint_vars, out, err) { return false; }
+            format(out, ";\n");
+            emit_indent(out, depth);
+            format(out, "}\n");
+        }
+    } else {
+        format(out, "}\n");
+    }
+    return true;
+}
+
+recursive fn emit_glsl_block_stmts(
+    pool: const AstPool&,
+    block_eid: i64,
+    depth: i64,
+    is_kernel: bool,
+    is_fn_root: bool,
+    ret_is_uint: bool,
+    fname: const u8[:],
+    uint_vars: Sym[>..]&,
+    vec4_vars: Sym[>..]&,
+    out: u8[>..]&,
+    err: u8[>..]&,
+) -> bool {
+    let body = pool.exprs[block_eid];
+    if body.kind != EX_BLOCK {
+        format(err, "emit-gpu: expected block in ", fname);
+        return false;
+    }
+    let u_mark = uint_vars.len;
+    let v_mark = vec4_vars.len;
+    var ok_all = true;
+    for si in 0..body.b {
+        if !ok_all { break; }
+        let st = pool.stmts[pool.stmt_ids[body.a + si]];
+        if st.kind == ST_LET {
+            if st.list_len != 1 {
+                format(err, "emit-gpu: multi-binding let not supported in ", fname);
+                ok_all = false;
+                break;
+            }
+            let vsym = pool.syms[st.list_off];
+            let vname = sym_str(pool.arena, vsym);
+            if vname == "_" { continue; }
+            // Skip top-level hoisted shared arrays inside kernel body
+            if is_kernel && depth == 1 && st.ty != NO_ID && pool.types[st.ty].kind == TY_FIXED_ARR {
+                if vname.len > 0 && vname[0] == 's' {
+                    let elem_ty, eok = glsl_scalar_type(pool, pool.types[st.ty].inner);
+                    if eok && elem_ty == "uint" { uint_vars.push(vsym); }
+                    if eok && elem_ty == "vec4" { vec4_vars.push(vsym); }
+                    continue;
+                }
+            }
+            var vty: const u8[:] = "float";
+            if st.ty != NO_ID {
+                let gt, ok = glsl_scalar_type(pool, st.ty);
+                if !ok {
+                    format(err, "emit-gpu: unsupported local variable type in ", fname, " at line ", st.line);
+                    ok_all = false;
+                    break;
+                }
+                vty = gt;
+            } else if st.a != NO_ID && st.a < pool.exprs.len {
+                let init_e = pool.exprs[st.a];
+                if init_e.kind == EX_BOOL { vty = "bool"; }
+                else if expr_is_uint(pool, st.a, uint_vars) { vty = "uint"; }
+                else if expr_is_vec4(pool, st.a, vec4_vars) { vty = "vec4"; }
+            }
+            if vty == "uint" { uint_vars.push(vsym); }
+            if vty == "vec4" { vec4_vars.push(vsym); }
+            emit_indent(out, depth);
+            format(out, vty, " ", vname, " = ");
+            if !emit_glsl_expr(pool, st.a, vty == "uint", uint_vars, out, err) { ok_all = false; break; }
+            format(out, ";\n");
+        } else if st.kind == ST_ASSIGN {
+            let op = sym_str(pool.arena, st.sym);
+            let lhs_u = expr_is_uint(pool, st.b, uint_vars);
+            emit_indent(out, depth);
+            if !emit_glsl_expr(pool, st.b, lhs_u, uint_vars, out, err) { ok_all = false; break; }
+            format(out, " ", op, " ");
+            if !emit_glsl_expr(pool, st.a, lhs_u, uint_vars, out, err) { ok_all = false; break; }
+            format(out, ";\n");
+        } else if st.kind == ST_RETURN {
+            emit_indent(out, depth);
+            if st.list_len == 0 {
+                format(out, "return;\n");
+            } else if st.list_len == 1 {
+                format(out, "return ");
+                if !emit_glsl_expr(pool, pool.expr_ids[st.list_off], ret_is_uint, uint_vars, out, err) { ok_all = false; break; }
+                format(out, ";\n");
+            } else {
+                format(err, "emit-gpu: multi-return not supported in ", fname);
+                ok_all = false;
+                break;
+            }
+        } else if st.kind == ST_FOR {
+            if st.a == NO_ID {
+                format(err, "emit-gpu: non-range for-loop not supported in ", fname, " at line ", st.line);
+                ok_all = false;
+                break;
+            }
+            let vname = sym_str(pool.arena, st.sym);
+            let loop_u_mark = uint_vars.len;
+            if st.flag1 && is_kernel {
+                // Idiomatic `par for idx in lo..hi { ... }` -> GPU global thread dispatch
+                uint_vars.push(st.sym);
+                emit_indent(out, depth);
+                let start_e = pool.exprs[st.a];
+                if start_e.kind == EX_INT && start_e.int_val == 0 {
+                    format(out, "uint ", vname, " = gl_GlobalInvocationID.x;\n");
+                } else {
+                    format(out, "uint ", vname, " = (");
+                    if !emit_glsl_expr(pool, st.a, true, uint_vars, out, err) {
+                        uint_vars.resize(loop_u_mark, SYM_EMPTY);
+                        ok_all = false;
+                        break;
+                    }
+                    format(out, ") + gl_GlobalInvocationID.x;\n");
+                }
+                emit_indent(out, depth);
+                let guard_cmp = if st.flag2 { " > " } else { " >= " };
+                format(out, "if (", vname, guard_cmp);
+                if !emit_glsl_expr(pool, st.b, true, uint_vars, out, err) {
+                    uint_vars.resize(loop_u_mark, SYM_EMPTY);
+                    ok_all = false;
+                    break;
+                }
+                format(out, ") return;\n");
+                if !emit_glsl_block_stmts(pool, st.c, depth, is_kernel, false, ret_is_uint, fname, uint_vars, vec4_vars, out, err) {
+                    uint_vars.resize(loop_u_mark, SYM_EMPTY);
+                    ok_all = false;
+                    break;
+                }
+                uint_vars.resize(loop_u_mark, SYM_EMPTY);
+            } else {
+                let cmp = if st.flag2 { " <= " } else { " < " };
+                emit_indent(out, depth);
+                if vname == "_" {
+                    format(out, "for (uint _i", st.line, " = ");
+                    if !emit_glsl_expr(pool, st.a, true, uint_vars, out, err) { ok_all = false; break; }
+                    format(out, "; _i", st.line, cmp);
+                    if !emit_glsl_expr(pool, st.b, true, uint_vars, out, err) { ok_all = false; break; }
+                    format(out, "; _i", st.line, "++) {\n");
+                } else {
+                    uint_vars.push(st.sym);
+                    format(out, "for (uint ", vname, " = ");
+                    if !emit_glsl_expr(pool, st.a, true, uint_vars, out, err) {
+                        uint_vars.resize(loop_u_mark, SYM_EMPTY);
+                        ok_all = false;
+                        break;
+                    }
+                    format(out, "; ", vname, cmp);
+                    if !emit_glsl_expr(pool, st.b, true, uint_vars, out, err) {
+                        uint_vars.resize(loop_u_mark, SYM_EMPTY);
+                        ok_all = false;
+                        break;
+                    }
+                    format(out, "; ", vname, "++) {\n");
+                }
+                if !emit_glsl_block_stmts(pool, st.c, depth + 1, is_kernel, false, ret_is_uint, fname, uint_vars, vec4_vars, out, err) {
+                    uint_vars.resize(loop_u_mark, SYM_EMPTY);
+                    ok_all = false;
+                    break;
+                }
+                uint_vars.resize(loop_u_mark, SYM_EMPTY);
+                emit_indent(out, depth);
+                format(out, "}\n");
+            }
+        } else if st.kind == ST_WHILE {
+            emit_indent(out, depth);
+            if st.a == NO_ID {
+                format(out, "while (true) {\n");
+            } else {
+                format(out, "while (");
+                if !emit_glsl_expr(pool, st.a, false, uint_vars, out, err) { ok_all = false; break; }
+                format(out, ") {\n");
+            }
+            if !emit_glsl_block_stmts(pool, st.b, depth + 1, is_kernel, false, ret_is_uint, fname, uint_vars, vec4_vars, out, err) { ok_all = false; break; }
+            emit_indent(out, depth);
+            format(out, "}\n");
+        } else if st.kind == ST_CONTROL {
+            emit_indent(out, depth);
+            format(out, sym_str(pool.arena, st.sym), ";\n");
+        } else if st.kind == ST_EXPR {
+            let ex = pool.exprs[st.a];
+            if ex.kind == EX_CALL && ex.a != NO_ID && pool.exprs[ex.a].kind == EX_IDENT {
+                let cname = sym_str(pool.arena, pool.exprs[ex.a].sym);
+                if cname == "gpu_workgroup" { continue; }
+                if cname == "gpu_barrier" {
+                    emit_indent(out, depth);
+                    format(out, "barrier();\n");
+                    continue;
+                }
+            }
+            if ex.kind == EX_IF {
+                emit_indent(out, depth);
+                if !emit_glsl_if_stmt(pool, st.a, depth, is_kernel, ret_is_uint, fname, uint_vars, vec4_vars, out, err) { ok_all = false; break; }
+                continue;
+            }
+            emit_indent(out, depth);
+            if !emit_glsl_expr(pool, st.a, false, uint_vars, out, err) { ok_all = false; break; }
+            format(out, ";\n");
+        } else {
+            format(err, "emit-gpu: unsupported stmt kind ", st.kind, " in ", fname, " at line ", st.line);
+            ok_all = false;
+            break;
+        }
+    }
+    if ok_all && body.c != NO_ID {
+        if !is_kernel && is_fn_root {
+            emit_indent(out, depth);
+            format(out, "return ");
+            if !emit_glsl_expr(pool, body.c, ret_is_uint, uint_vars, out, err) { ok_all = false; }
+            else { format(out, ";\n"); }
+        } else {
+            let tail = pool.exprs[body.c];
+            if tail.kind == EX_IF {
+                emit_indent(out, depth);
+                if !emit_glsl_if_stmt(pool, body.c, depth, is_kernel, ret_is_uint, fname, uint_vars, vec4_vars, out, err) { ok_all = false; }
+            } else {
+                emit_indent(out, depth);
+                if !emit_glsl_expr(pool, body.c, false, uint_vars, out, err) { ok_all = false; }
+                else { format(out, ";\n"); }
+            }
+        }
+    }
+    uint_vars.resize(u_mark, SYM_EMPTY);
+    vec4_vars.resize(v_mark, SYM_EMPTY);
+    return ok_all;
+}
+
 fn emit_glsl_fn(pool: const AstPool&, fd: const FnDecl&, out: u8[>..]&, err: u8[>..]&) -> bool {
     let ret_ty, _ = glsl_scalar_type(pool, pool.params[fd.rets_off].ty);
     let fname = sym_str(pool.arena, fd.name);
+    var uint_vars: Sym[>..] = [];
+    var vec4_vars: Sym[>..] = [];
     format(out, ret_ty, " ", fname, "(");
     for pi in 0..fd.params_len {
         if pi > 0 { format(out, ", "); }
         let p = pool.params[fd.params_off + pi];
         let pt, _ = glsl_scalar_type(pool, p.ty);
+        if pt == "uint" { uint_vars.push(p.name); }
+        if pt == "vec4" { vec4_vars.push(p.name); }
         format(out, pt, " ", sym_str(pool.arena, p.name));
     }
     format(out, ") {\n");
@@ -146,66 +621,131 @@ fn emit_glsl_fn(pool: const AstPool&, fd: const FnDecl&, out: u8[>..]&, err: u8[
     let body = pool.exprs[fd.body_expr];
     if body.kind != EX_BLOCK {
         format(out, "    return ");
-        if !emit_glsl_expr(pool, fd.body_expr, out, err) { return false; }
+        if !emit_glsl_expr(pool, fd.body_expr, ret_ty == "uint", uint_vars, out, err) { return false; }
         format(out, ";\n}\n\n");
         return true;
     }
 
-    for si in 0..body.b {
-        let st_id = pool.stmt_ids[body.a + si];
-        let st = pool.stmts[st_id];
-        if st.kind == ST_LET {
-            if st.list_len != 1 {
-                format(err, "emit-gpu: multi-binding let not supported in ", fname);
-                return false;
-            }
-            let vname = sym_str(pool.arena, pool.syms[st.list_off]);
-            var vty: const u8[:] = "float";
-            if st.ty != NO_ID {
-                let gt, ok = glsl_scalar_type(pool, st.ty);
-                if !ok {
-                    format(err, "emit-gpu: unsupported local variable type in ", fname);
-                    return false;
-                }
-                vty = gt;
-            } else if st.a != NO_ID && st.a < pool.exprs.len && pool.exprs[st.a].kind == EX_BOOL {
-                vty = "bool";
-            }
-            format(out, "    ", vty, " ", vname, " = ");
-            if !emit_glsl_expr(pool, st.a, out, err) { return false; }
-            format(out, ";\n");
-        } else if st.kind == ST_RETURN {
-            if st.list_len != 1 {
-                format(err, "emit-gpu: multi-return not supported in ", fname);
-                return false;
-            }
-            format(out, "    return ");
-            if !emit_glsl_expr(pool, pool.expr_ids[st.list_off], out, err) { return false; }
-            format(out, ";\n");
-        } else {
-            format(err, "emit-gpu: unsupported stmt kind ", st.kind, " in ", fname);
-            return false;
-        }
-    }
-    if body.c != NO_ID {
-        format(out, "    return ");
-        if !emit_glsl_expr(pool, body.c, out, err) { return false; }
-        format(out, ";\n");
+    if !emit_glsl_block_stmts(pool, fd.body_expr, 1, false, true, ret_ty == "uint", fname, uint_vars, vec4_vars, out, err) {
+        return false;
     }
     format(out, "}\n\n");
     return true;
 }
 
-fn emit_gpu_package(
-    raw_pkg: const u8[:],
-    out_path: const u8[:],
-    report: u8[>..]&,
+fn emit_gpu_kernel_shader(
+    pool: const AstPool&,
+    fd: const FnDecl&,
+    helpers_glsl: const u8[:],
+    out: u8[>..]&,
     err: u8[>..]&,
 ) -> bool {
+    let fname = sym_str(pool.arena, fd.name);
+    let body = pool.exprs[fd.body_expr];
+    if body.kind != EX_BLOCK {
+        format(err, "compile-gpu: kernel ", fname, " must have a block body");
+        return false;
+    }
+
+    // Scan top-level statements for gpu_workgroup(x, y, z) and shared arrays `var s...: T[N]`
+    var wg_x: i64 = 256;
+    var wg_y: i64 = 1;
+    var wg_z: i64 = 1;
+    var shared_decls: u8[>..] = [];
+    for si in 0..body.b {
+        let st = pool.stmts[pool.stmt_ids[body.a + si]];
+        if st.kind == ST_EXPR {
+            let ex = pool.exprs[st.a];
+            if ex.kind == EX_CALL && ex.a != NO_ID && pool.exprs[ex.a].kind == EX_IDENT {
+                if sym_str(pool.arena, pool.exprs[ex.a].sym) == "gpu_workgroup" {
+                    if ex.list_len != 3 {
+                        format(err, "compile-gpu: gpu_workgroup requires 3 positive integer literals in ", fname);
+                        return false;
+                    }
+                    let ax = pool.exprs[pool.expr_ids[ex.list_off]];
+                    let ay = pool.exprs[pool.expr_ids[ex.list_off + 1]];
+                    let az = pool.exprs[pool.expr_ids[ex.list_off + 2]];
+                    if ax.kind != EX_INT || ay.kind != EX_INT || az.kind != EX_INT
+                        || ax.int_val <= 0 || ay.int_val <= 0 || az.int_val <= 0
+                    {
+                        format(err, "compile-gpu: gpu_workgroup dimensions must be positive integer literals in ", fname);
+                        return false;
+                    }
+                    wg_x = ax.int_val;
+                    wg_y = ay.int_val;
+                    wg_z = az.int_val;
+                }
+            }
+        } else if st.kind == ST_LET && st.list_len == 1 && st.ty != NO_ID && pool.types[st.ty].kind == TY_FIXED_ARR {
+            let vname = sym_str(pool.arena, pool.syms[st.list_off]);
+            if vname.len > 0 && vname[0] == 's' {
+                let t = pool.types[st.ty];
+                let ety, ok = glsl_scalar_type(pool, t.inner);
+                if !ok {
+                    format(err, "compile-gpu: unsupported shared array elem type in ", fname);
+                    return false;
+                }
+                format(shared_decls, "shared ", ety, " ", vname, "[", t.length, "];\n");
+            }
+        }
+    }
+
+    // Uppercase shader constant name: SHADER_<FNAME>
+    var upper: u8[>..] = [];
+    for ch in fname {
+        if ch >= 'a' && ch <= 'z' { upper.push(ch - 32); }
+        else { upper.push(ch); }
+    }
+
+    format(out, "let SHADER_", upper, " = embed_shader(\"comp\", \"\"\"\n");
+    format(out, "#version 450\n");
+    if wg_y == 1 && wg_z == 1 {
+        format(out, "layout(local_size_x = ", wg_x, ") in;\n");
+    } else if wg_z == 1 {
+        format(out, "layout(local_size_x = ", wg_x, ", local_size_y = ", wg_y, ") in;\n");
+    } else {
+        format(out, "layout(local_size_x = ", wg_x, ", local_size_y = ", wg_y, ", local_size_z = ", wg_z, ") in;\n");
+    }
+
+    var uint_vars: Sym[>..] = [];
+    var vec4_vars: Sym[>..] = [];
+    var ro_idx: i64 = 0;
+    var rw_idx: i64 = 0;
+    for pi in 0..fd.params_len {
+        let p = pool.params[fd.params_off + pi];
+        let pname = sym_str(pool.arena, p.name);
+        let t = pool.types[p.ty];
+        let ety, _ = glsl_scalar_type(pool, t.inner);
+        if ety == "uint" { uint_vars.push(p.name); }
+        if ety == "vec4" { vec4_vars.push(p.name); }
+        if t.is_const {
+            format(out, "layout(set = 0, binding = ", ro_idx, ") readonly buffer ", pname, "_Buf { ", ety, " ", pname, "[]; };\n");
+            ro_idx += 1;
+        } else {
+            format(out, "layout(set = 1, binding = ", rw_idx, ") buffer ", pname, "_Buf { ", ety, " ", pname, "[]; };\n");
+            rw_idx += 1;
+        }
+    }
+
+    if helpers_glsl.len > 0 {
+        format(out, "\n", helpers_glsl);
+    }
+    if shared_decls.len > 0 {
+        format(out, shared_decls);
+    }
+    format(out, "void main() {\n");
+    if !emit_glsl_block_stmts(pool, fd.body_expr, 1, true, true, false, fname, uint_vars, vec4_vars, out, err) {
+        return false;
+    }
+    format(out, "}\n\"\"\");\n\n");
+    return true;
+}
+
+fn collect_verified_pkg_glsl(raw_pkg: const u8[:], glsl: u8[>..]&, err: u8[>..]&) -> i64, i64, bool {
     var pkg_dir: u8[>..] = [];
-    if !resolve_abs_dir(raw_pkg, pkg_dir, err) { return false; }
+    if !resolve_abs_dir(raw_pkg, pkg_dir, err) { return 0, 0, false; }
     var m = ProjectManifest {};
-    if !load_manifest_file(pkg_dir, m, err) { return false; }
+    if !load_manifest_file(pkg_dir, m, err) { return 0, 0, false; }
 
     var pool = AstPool {};
     var parse_err: u8[>..] = [];
@@ -216,18 +756,15 @@ fn emit_gpu_package(
         var src: u8[>..] = [];
         if !read_file(abs_p, src) {
             format(err, "emit-gpu: could not read ", abs_p);
-            return false;
+            return 0, 0, false;
         }
         if parse_goose(src, abs_p, rel, pool, parse_err) < 0 {
             format(err, "emit-gpu: parse failed: ", parse_err);
-            return false;
+            return 0, 0, false;
         }
     }
 
-    var glsl: u8[>..] = [];
-    format(glsl, "// AUTO-GENERATED by `goose-antt emit-gpu` from Goose contracted kernels.\n");
-    format(glsl, "// Package: ", sym_str(m.arena, m.name), " (verify with `goose-antt verify <pkg> --core`)\n\n");
-
+    format(glsl, "// AnTT-verified kernels from package ", sym_str(m.arena, m.name), "\n");
     var emitted: i64 = 0;
     var skipped: i64 = 0;
     var emitted_ids: i64[>..] = [];
@@ -251,10 +788,22 @@ fn emit_gpu_package(
             skipped += 1;
             continue;
         }
-        if !emit_glsl_fn(pool, fd, glsl, err) { return false; }
+        if !emit_glsl_fn(pool, fd, glsl, err) { return 0, 0, false; }
         emitted_ids.push(fn_id);
         emitted += 1;
     }
+    return emitted, skipped, true;
+}
+
+fn emit_gpu_package(
+    raw_pkg: const u8[:],
+    out_path: const u8[:],
+    report: u8[>..]&,
+    err: u8[>..]&,
+) -> bool {
+    var glsl: u8[>..] = [];
+    let emitted, skipped, ok = collect_verified_pkg_glsl(raw_pkg, glsl, err);
+    if !ok { return false; }
 
     var final_out: u8[>..] = [];
     if out_path.len >= 6 && out_path[out_path.len - 6 .. out_path.len] == ".goose" {
@@ -271,5 +820,67 @@ fn emit_gpu_package(
         return false;
     }
     format(report, "emit-gpu: wrote ", emitted, " verified GLSL 450 kernel(s) (", skipped, " SIMD/non-scalar skipped) to ", out_path, "\n");
+    return true;
+}
+
+fn compile_gpu_kernels(
+    src_path: const u8[:],
+    out_path: const u8[:],
+    opt_pkg: const u8[:],
+    report: u8[>..]&,
+    err: u8[>..]&,
+) -> bool {
+    var helpers_glsl: u8[>..] = [];
+    var n_verified: i64 = 0;
+    if opt_pkg.len > 0 {
+        let em, _, ok = collect_verified_pkg_glsl(opt_pkg, helpers_glsl, err);
+        if !ok { return false; }
+        n_verified = em;
+    }
+
+    var src: u8[>..] = [];
+    if !read_file(src_path, src) {
+        format(err, "compile-gpu: could not read ", src_path);
+        return false;
+    }
+    var pool = AstPool {};
+    var parse_err: u8[>..] = [];
+    if parse_goose(src, src_path, src_path, pool, parse_err) < 0 {
+        format(err, "compile-gpu: parse failed: ", parse_err);
+        return false;
+    }
+
+    // First emit any local non-kernel helper functions in src_path (e.g. gelu4, gelu_bwd4)
+    var n_helpers: i64 = 0;
+    for fi in 0..pool.fns.len {
+        let fd = pool.fns[fi];
+        if is_glsl_eligible_fn(pool, fd) {
+            if !emit_glsl_fn(pool, fd, helpers_glsl, err) { return false; }
+            n_helpers += 1;
+        }
+    }
+
+    var out: u8[>..] = [];
+    format(out, "// AUTO-GENERATED by `goose-antt compile-gpu` from idiomatic Goose GPU kernels.\n");
+    format(out, "// Source: ", src_path, "\n\n");
+
+    var n_kernels: i64 = 0;
+    for fi in 0..pool.fns.len {
+        let fd = pool.fns[fi];
+        if is_gpu_kernel_fn(pool, fd) {
+            if !emit_gpu_kernel_shader(pool, fd, helpers_glsl, out, err) { return false; }
+            n_kernels += 1;
+        }
+    }
+
+    if n_kernels == 0 {
+        format(err, "compile-gpu: no GPU kernel functions (slice-taking void fns) found in ", src_path);
+        return false;
+    }
+    if !write_file_atomic(out_path, out) {
+        format(err, "compile-gpu: failed to write ", out_path);
+        return false;
+    }
+    format(report, "compile-gpu: compiled ", n_kernels, " Goose GPU kernel(s) (+", n_verified, " AnTT-verified, +", n_helpers, " local helpers) -> ", out_path, "\n");
     return true;
 }

@@ -1110,6 +1110,14 @@ fn parse_import(p: Parser&, pool: AstPool&, err: u8[>..]&) -> Sym {
         let seg = expect_name(p, pool, err).text;
         path = join_sym2(p, pool, path, "::", seg);
     }
+    if cur(p, 0).kind == TK_IDENT && sym_str(pool.arena, cur(p, 0).text) == "from" {
+        advance(p);
+        if cur(p, 0).kind == TK_STR {
+            advance(p);
+        } else {
+            set_error_found(p, pool, err, cur(p, 0).line, "expected package path string after 'from', found ", cur(p, 0), "");
+        }
+    }
     expect_op(p, pool, err, ";");
     return path;
 }
