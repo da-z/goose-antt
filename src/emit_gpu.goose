@@ -639,6 +639,11 @@ recursive fn emit_glsl_block_stmts(
                     format(out, "barrier();\n");
                     continue;
                 }
+                if cname == "gpu_mem_barrier" {
+                    emit_indent(out, depth);
+                    format(out, "memoryBarrierBuffer(); barrier();\n");
+                    continue;
+                }
                 if cname == "gpu_subgroup_barrier" {
                     emit_indent(out, depth);
                     format(out, "subgroupBarrier();\n");
