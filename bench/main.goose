@@ -743,6 +743,14 @@ fn parse_engine_output(
         var da: u8[>..] = []; format(da, "z_sum=", token_after(line, "z_sum=")); set_s64(diag_a, da);
         return true;
     }
+    if pkg == "climate_gcm" {
+        let gv, ok1 = parse_after(line, "ms (");
+        let er, ok2 = parse_after(line, "mass_err=");
+        if !(ok1 && ok2) { return false; }
+        val_a = gv; err_a = er;
+        var da: u8[>..] = []; format(da, "energy=", token_after(line, "energy=")); set_s64(diag_a, da);
+        return true;
+    }
     return false;
 }
 
@@ -863,6 +871,7 @@ fn benchmark_engine(
     else if spec.pkg == "fmm_nbody" { unit_a = "G eff-pairs/s"; }
     else if spec.pkg == "multigrid_3d" { unit_a = "G eff-vox-steps/s"; }
     else if spec.pkg == "lowrank_evo" { unit_a = "G eff-FLOP/s"; }
+    else if spec.pkg == "climate_gcm" { unit_a = "G eff-cell-stages/s"; }
 
     var m1 = MetricResult {
         benchmark: [], unit: [], threads_mt: mt_th,
@@ -893,7 +902,7 @@ fn benchmark_engine(
 // ---------------------------------------------------------------------------
 
 fn cmd_run(only: const u8[:], n_runs: i64, do_record: bool, label: const u8[:], strict: bool) -> i64 {
-    let specs: EngineSpec[32] = [
+    let specs: EngineSpec[33] = [
         EngineSpec { pkg: "dna_align", mt_threads: 16, metric_a: "dna_align:sw64", metric_b: "dna_align:myers64x8" },
         EngineSpec { pkg: "hodgkin_huxley", mt_threads: 16, metric_a: "hodgkin_huxley", metric_b: "" },
         EngineSpec { pkg: "molecular_dynamics", mt_threads: 8, metric_a: "molecular_dynamics", metric_b: "" },
@@ -926,6 +935,7 @@ fn cmd_run(only: const u8[:], n_runs: i64, do_record: bool, label: const u8[:], 
         EngineSpec { pkg: "fmm_nbody", mt_threads: 16, metric_a: "fmm_nbody", metric_b: "" },
         EngineSpec { pkg: "multigrid_3d", mt_threads: 16, metric_a: "multigrid_3d", metric_b: "" },
         EngineSpec { pkg: "lowrank_evo", mt_threads: 16, metric_a: "lowrank_evo", metric_b: "" },
+        EngineSpec { pkg: "climate_gcm", mt_threads: 16, metric_a: "climate_gcm", metric_b: "" },
     ];
 
     let cc = detect_cc();
