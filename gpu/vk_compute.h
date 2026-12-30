@@ -374,6 +374,8 @@ static VkQueue g_queue = NULL;
 static uint32_t g_qfam = 0;
 static VkPhysicalDeviceMemoryProperties g_mem_props;
 static VkCommandPool g_cmd_pool = VK_NULL_HANDLE;
+static VkCommandBuffer g_cmds[8] = { NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+static VkCommandBuffer g_xfer_cmd = NULL;
 static VkCommandBuffer g_cmd = NULL;
 static VkDescriptorPool g_desc_pool = VK_NULL_HANDLE;
 static char g_gpu_name[256] = "unknown";
@@ -561,11 +563,15 @@ int64_t goose_vk_init(void) {
         .queueFamilyIndex = g_qfam,
     };
     if (p_vkCreateCommandPool(g_dev, &cpci, NULL, &g_cmd_pool) != VK_SUCCESS) return -5;
+    VkCommandBuffer all_cmds[9];
     VkCommandBufferAllocateInfo cbai = {
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
-        .commandPool = g_cmd_pool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1,
+        .commandPool = g_cmd_pool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 9,
     };
-    if (p_vkAllocateCommandBuffers(g_dev, &cbai, &g_cmd) != VK_SUCCESS) return -6;
+    if (p_vkAllocateCommandBuffers(g_dev, &cbai, all_cmds) != VK_SUCCESS) return -6;
+    for (int i = 0; i < 8; i++) g_cmds[i] = all_cmds[i];
+    g_xfer_cmd = all_cmds[8];
+    g_cmd = g_cmds[0];
 
     VkDescriptorPoolSize dps = { .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 32768 };
     VkDescriptorPoolCreateInfo dpci = {
@@ -647,12 +653,12 @@ static int64_t transfer_buf_at(int64_t id, int64_t dev_off_bytes, void* host_ptr
         p_vkUnmapMemory(g_dev, stg_m);
     }
 
-    p_vkResetCommandBuffer(g_cmd, 0);
+    p_vkResetCommandBuffer(g_xfer_cmd, 0);
     VkCommandBufferBeginInfo bi = {
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
         .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
     };
-    if (p_vkBeginCommandBuffer(g_cmd, &bi) != VK_SUCCESS) {
+    if (p_vkBeginCommandBuffer(g_xfer_cmd, &bi) != VK_SUCCESS) {
         if (!to_gpu) p_vkUnmapMemory(g_dev, stg_m);
         p_vkDestroyBuffer(g_dev, stg_b, NULL);
         p_vkFreeMemory(g_dev, stg_m, NULL);
@@ -663,11 +669,11 @@ static int64_t transfer_buf_at(int64_t id, int64_t dev_off_bytes, void* host_ptr
         .dstOffset = to_gpu ? (VkDeviceSize)dev_off_bytes : 0,
         .size = (VkDeviceSize)n_bytes,
     };
-    if (to_gpu) p_vkCmdCopyBuffer(g_cmd, stg_b, g_bufs[id].buf, 1, &cp);
-    else p_vkCmdCopyBuffer(g_cmd, g_bufs[id].buf, stg_b, 1, &cp);
-    p_vkEndCommandBuffer(g_cmd);
+    if (to_gpu) p_vkCmdCopyBuffer(g_xfer_cmd, stg_b, g_bufs[id].buf, 1, &cp);
+    else p_vkCmdCopyBuffer(g_xfer_cmd, g_bufs[id].buf, stg_b, 1, &cp);
+    p_vkEndCommandBuffer(g_xfer_cmd);
 
-    VkSubmitInfo si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &g_cmd };
+    VkSubmitInfo si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &g_xfer_cmd };
     VkResult sr = p_vkQueueSubmit(g_queue, 1, &si, VK_NULL_HANDLE);
     if (sr == VK_SUCCESS) sr = p_vkQueueWaitIdle(g_queue);
 
@@ -869,6 +875,12 @@ double goose_vk_dispatch_timed(int64_t pipe_id, int64_t gx, int64_t gy, int64_t 
     p_vkQueueWaitIdle(g_queue);
     uint64_t dt = vk_now_ns() - t0;
     return (double)dt;
+}
+
+static inline int64_t goose_vk_cmd_select(int64_t slot) {
+    if (!g_dev || slot < 0 || slot >= 8) return -1;
+    g_cmd = g_cmds[slot];
+    return 0;
 }
 
 static inline int64_t goose_vk_cmd_begin(void) {

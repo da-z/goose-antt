@@ -16,6 +16,7 @@ extern fn vk_download_u32(id: i64, data: u32[:]) -> i64 = "goose_vk_download_u32
 extern fn vk_pipe_create(blob: const u8[:], n_ro: i64, n_rw: i64) -> i64 = "goose_vk_pipe_create";
 extern fn vk_pipe_bind(pipe_id: i64, ro_ids: const i64[:], rw_ids: const i64[:]) -> i64 = "goose_vk_pipe_bind";
 extern fn vk_dispatch_timed(pipe_id: i64, gx: i64, gy: i64, gz: i64, iters: i64) -> f64 = "goose_vk_dispatch_timed";
+extern fn vk_cmd_select(slot: i64) -> i64 = "goose_vk_cmd_select";
 extern fn vk_cmd_begin() -> i64 = "goose_vk_cmd_begin";
 extern fn vk_cmd_begin_reusable() -> i64 = "goose_vk_cmd_begin_reusable";
 extern fn vk_cmd_dispatch(pipe_id: i64, gx: i64, gy: i64, gz: i64) -> i64 = "goose_vk_cmd_dispatch";
