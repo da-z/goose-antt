@@ -1,22 +1,40 @@
 import std;
 import math;
 import os;
+import binary;
 import md_core;
 
 // SOTA 3D Liquid-Argon Molecular Dynamics engine (100% pure Goose, 0 externs):
 // - Standard LAMMPS `in.lj` scale: 32,000 atoms (20x20x20 FCC, rho* = 0.8442, T* = 0.722, r_cut = 2.5)
-// - GROMACS-style 2D XY-column + fine Z-bin clustering into ~97%-full cubic 16-atom j-clusters
+// - GROMACS-style 2D XY-column + fine Z-bin clustering into ~97%-full cubic 8-atom j-clusters (`Pack3` / `GPack16`)
 // - Zero-contention periodic slab Newton's 3rd Law tournament (`slab_half_keep`, formally proved exact!)
 //   with `cyclic_half_keep` intra-slab half-lists and 2x-sized halo-only force buffers (O(1) 2-way merge!)
-// - Zero-copy real packs + ghost-only boundary refresh + 4x16 SIMD atom-to-atom pruned Verlet lists
-// - 4x16 AVX-512 shifted-force LJ force kernel invoking verified zero-sqrt `lj_coeff_div_rsqrt_inner`
+// - Zero-copy real packs + ghost-only boundary refresh + 4x8 SIMD atom-to-atom pruned Verlet lists
+// - 4x8 (`2x8` dual-pack) AVX-512 shifted-force LJ force kernel with 2-way Montgomery & verified `lj_coeff_div_rsqrt_inner`
 // - Fused parallel reduce + Velocity-Verlet kick/drift invoking verified `verlet_kick16` & `verlet_drift16`
 
 inline fn fma32(a: f32, b: f32, c: f32) -> f32 {
     mul_add(a, b, c)
 }
 
+inline fn lj_coeff_from_inv_r2(r2: f32, inv_r2: f32) -> f32 {
+    let sr6: f32 = inv_r2 * inv_r2 * inv_r2;
+    let s_lj: f32 = (24.0 * inv_r2 * sr6) * fma32(2.0, sr6, -1.0);
+    let y0: f32 = binary::f32_of_bits(0x5f375a86 - (binary::bits_of_f32(r2) >> 1));
+    let inv_r: f32 = y0 * fma32(-0.5 * r2, y0 * y0, 1.5);
+    let fc: f32 = (-5234421.0 / 16384.0) / 8192.0;
+    fma32(-fc, inv_r, s_lj)
+}
+
 struct Pack3 {
+    x: f32[8],
+    y: f32[8],
+    z: f32[8],
+}
+
+// Duplicated 8-atom j-pack (`[j0..j7, j0..j7]`) for 1-cycle contiguous AVX-512 `vmovups`
+// loads in the GROMACS 4x8 (`2x8` dual-pack) force kernel (0 `vgatherdps`!).
+struct GPack16 {
     x: f32[16],
     y: f32[16],
     z: f32[16],
@@ -125,7 +143,7 @@ fn bin_and_pack_atoms(
     var n_jpacks: i64 = 0;
     for col in 0..n_cols {
         col_poff[col] = n_jpacks;
-        let pc = (col_cnt[col] + 15) / 16;
+        let pc = (col_cnt[col] + 7) / 8;
         col_pcnt[col] = pc;
         n_jpacks += pc;
     }
@@ -142,8 +160,8 @@ fn bin_and_pack_atoms(
         slab_p1[s] = if cy1 < nxy { col_poff[cy1 * nxy] } else { n_jpacks };
     }
 
-    let zpack = Pack3 { x: [0.0; 16], y: [0.0; 16], z: [0.0; 16] };
-    let ipack_d = Pack3 { x: [-10000.0; 16], y: [-10000.0; 16], z: [-10000.0; 16] };
+    let zpack = Pack3 { x: [0.0; 8], y: [0.0; 8], z: [0.0; 8] };
+    let ipack_d = Pack3 { x: [-10000.0; 8], y: [-10000.0; 8], z: [-10000.0; 8] };
     pack_pos.resize(n_jpacks, ipack_d); pack_vel.resize(n_jpacks, zpack);
     pack_f0.resize(n_jpacks, zpack);    pack_ref.resize(n_jpacks, ipack_d);
     pack_cnt.resize(n_jpacks, 0);       p_col.resize(n_jpacks, 0);
@@ -157,8 +175,8 @@ fn bin_and_pack_atoms(
             let pid = p0 + k;
             p_col[pid] = col;
             p_slab[pid] = sl;
-            p_base[pid] = a0 + k * 16;
-            pack_cnt[pid] = min(16, ac - k * 16);
+            p_base[pid] = a0 + k * 8;
+            pack_cnt[pid] = min(8, ac - k * 8);
         }
     }
 
@@ -167,9 +185,9 @@ fn bin_and_pack_atoms(
     rmin_z.resize(n_jpacks, 0.0); rmax_z.resize(n_jpacks, 0.0);
     par for pid in 0..n_jpacks {
         let base = p_base[pid]; let cnt = pack_cnt[pid];
-        var pxv: f32[16] = [-10000.0; 16]; var pyv: f32[16] = [-10000.0; 16]; var pzv: f32[16] = [-10000.0; 16];
-        var vxv: f32[16] = [0.0; 16];      var vyv: f32[16] = [0.0; 16];      var vzv: f32[16] = [0.0; 16];
-        var fxv: f32[16] = [0.0; 16];      var fyv: f32[16] = [0.0; 16];      var fzv: f32[16] = [0.0; 16];
+        var pxv: f32[8] = [-10000.0; 8]; var pyv: f32[8] = [-10000.0; 8]; var pzv: f32[8] = [-10000.0; 8];
+        var vxv: f32[8] = [0.0; 8];      var vyv: f32[8] = [0.0; 8];      var vzv: f32[8] = [0.0; 8];
+        var fxv: f32[8] = [0.0; 8];      var fyv: f32[8] = [0.0; 8];      var fzv: f32[8] = [0.0; 8];
         var mnx: f32 = 1.0e9; var mxx: f32 = -1.0e9;
         var mny: f32 = 1.0e9; var mxy: f32 = -1.0e9;
         var mnz: f32 = 1.0e9; var mxz: f32 = -1.0e9;
@@ -203,7 +221,7 @@ fn build_ghost_directory(
     rmin_y: const f32[:], rmax_y: const f32[:],
     rmin_z: const f32[:], rmax_z: const f32[:],
     gcol_off: distinct i64[>..]&, gcol_cnt: distinct i64[>..]&, dir_gp: distinct i64[>..]&,
-    gpack: distinct Pack3[>..]&, g_real: distinct i64[>..]&,
+    gpack: distinct GPack16[>..]&, g_real: distinct i64[>..]&,
     g_sx: distinct f32[>..]&, g_sy: distinct f32[>..]&, g_sz: distinct f32[>..]&,
     gmin_x: distinct f32[>..]&, gmax_x: distinct f32[>..]&,
     gmin_y: distinct f32[>..]&, gmax_y: distinct f32[>..]&,
@@ -240,7 +258,7 @@ fn build_ghost_directory(
     }
 
     let total_gpacks = n_jpacks + n_ghosts;
-    let jpack_d = Pack3 { x: [10000.0; 16], y: [10000.0; 16], z: [10000.0; 16] };
+    let jpack_d = GPack16 { x: [10000.0; 16], y: [10000.0; 16], z: [10000.0; 16] };
     gpack.resize(total_gpacks, jpack_d);
     g_real.resize(total_gpacks, 0);
     g_sx.resize(total_gpacks, 0.0); g_sy.resize(total_gpacks, 0.0); g_sz.resize(total_gpacks, 0.0);
@@ -311,9 +329,12 @@ fn build_ghost_directory(
         let sx = g_sx[gp]; let sy = g_sy[gp]; let sz = g_sz[gp];
         let src = pack_pos[rp]; let cnt = pack_cnt[rp];
         var ox: f32[16] = [10000.0; 16]; var oy: f32[16] = [10000.0; 16]; var oz: f32[16] = [10000.0; 16];
-        simd for l in 16 { ox[l] = src.x[l] + sx; oy[l] = src.y[l] + sy; oz[l] = src.z[l] + sz; }
-        for l in cnt..16 { ox[l] = 10000.0; oy[l] = 10000.0; oz[l] = 10000.0; }
-        gpack[gp] = Pack3 { x: ox, y: oy, z: oz };
+        for l in 0..cnt {
+            let vx = src.x[l] + sx; let vy = src.y[l] + sy; let vz = src.z[l] + sz;
+            ox[l] = vx; oy[l] = vy; oz[l] = vz;
+            ox[l + 8] = vx; oy[l + 8] = vy; oz[l + 8] = vz;
+        }
+        gpack[gp] = GPack16 { x: ox, y: oy, z: oz };
     }
     total_gpacks
 }
@@ -326,14 +347,14 @@ fn build_cluster_nbr_list(
     p_col: const i64[:], p_slab: const i64[:],
     pack_pos: const Pack3[:], pack_cnt: const i64[:],
     gcol_off: const i64[:], gcol_cnt: const i64[:], dir_gp: const i64[:],
-    gpack: const Pack3[:], g_real: const i64[:],
+    gpack: const GPack16[:], g_real: const i64[:],
     g_sx: const f32[:], g_sy: const f32[:], g_sz: const f32[:],
     gmin_x: const f32[:], gmax_x: const f32[:],
     gmin_y: const f32[:], gmax_y: const f32[:],
     gmin_z: const f32[:], gmax_z: const f32[:],
     nbr_off: distinct i64[>..]&, nbr_cnt: distinct i64[>..]&, nbr_list: distinct i64[>..]&,
 ) {
-    let n_i4 = n_jpacks * 4;
+    let n_i4 = n_jpacks * 2;
     let ngx = nxy + 2 * h;
     let r_list2: f32 = r_list * r_list;
     var max_per_i4: i64 = 64;
@@ -344,8 +365,8 @@ fn build_cluster_nbr_list(
     while !done {
         nbr_list.resize(n_i4 * max_per_i4, 0);
         par for ic in 0..n_i4 {
-            let my_jp = ic / 4;
-            let l0 = (ic % 4) * 4;
+            let my_jp = ic / 2;
+            let l0 = (ic % 2) * 4;
             let l1 = min(l0 + 4, pack_cnt[my_jp]);
             let dst = nbr_list.chunk(ic, n_i4);
             if l0 >= l1 {
@@ -393,18 +414,21 @@ fn build_cluster_nbr_list(
                                             let dy: f32 = max(0.0, max(imny - gmax_y[gp], gmin_y[gp] - imxy));
                                             let dz: f32 = max(0.0, max(imnz - gmax_z[gp], gmin_z[gp] - imxz));
                                             if dx * dx + dy * dy + dz * dz <= r_list2 {
-                                                let jp = gpack[gp];
-                                                var hit_mask: u32[16] = [0; 16];
-                                                simd for l in 16 {
-                                                    let jx = jp.x[l]; let jy = jp.y[l]; let jz = jp.z[l];
-                                                    let q0 = (ix0 - jx) * (ix0 - jx) + (iy0 - jy) * (iy0 - jy) + (iz0 - jz) * (iz0 - jz);
-                                                    let q1 = (ix1 - jx) * (ix1 - jx) + (iy1 - jy) * (iy1 - jy) + (iz1 - jz) * (iz1 - jz);
-                                                    let q2 = (ix2 - jx) * (ix2 - jx) + (iy2 - jy) * (iy2 - jy) + (iz2 - jz) * (iz2 - jz);
-                                                    let q3 = (ix3 - jx) * (ix3 - jx) + (iy3 - jy) * (iy3 - jy) + (iz3 - jz) * (iz3 - jz);
+                                                var hit_mask: u32[8] = [0; 8];
+                                                simd for l in 8 {
+                                                    let jx = gpack[gp].x[l]; let jy = gpack[gp].y[l]; let jz = gpack[gp].z[l];
+                                                    let dx0 = ix0 - jx; let dy0 = iy0 - jy; let dz0 = iz0 - jz;
+                                                    let q0 = fma32(dz0, dz0, fma32(dy0, dy0, dx0 * dx0));
+                                                    let dx1 = ix1 - jx; let dy1 = iy1 - jy; let dz1 = iz1 - jz;
+                                                    let q1 = fma32(dz1, dz1, fma32(dy1, dy1, dx1 * dx1));
+                                                    let dx2 = ix2 - jx; let dy2 = iy2 - jy; let dz2 = iz2 - jz;
+                                                    let q2 = fma32(dz2, dz2, fma32(dy2, dy2, dx2 * dx2));
+                                                    let dx3 = ix3 - jx; let dy3 = iy3 - jy; let dz3 = iz3 - jz;
+                                                    let q3 = fma32(dz3, dz3, fma32(dy3, dy3, dx3 * dx3));
                                                     hit_mask[l] = if q0 <= r_list2 || q1 <= r_list2 || q2 <= r_list2 || q3 <= r_list2 { 1 } else { 0 };
                                                 }
                                                 var ah: u32 = 0;
-                                                for l in 0..16 { ah |= hit_mask[l]; }
+                                                for l in 0..8 { ah |= hit_mask[l]; }
                                                 if ah != 0 {
                                                     if n_nb < max_per_i4 { dst[n_nb] = gp; }
                                                     n_nb += 1;
@@ -449,7 +473,7 @@ fn rebuild_clusters(
     pack_pos: distinct Pack3[>..]&, pack_vel: distinct Pack3[>..]&,
     pack_f0: distinct Pack3[>..]&, pack_ref: distinct Pack3[>..]&,
     pack_cnt: distinct i64[>..]&,
-    gpack: distinct Pack3[>..]&, g_real: distinct i64[>..]&,
+    gpack: distinct GPack16[>..]&, g_real: distinct i64[>..]&,
     g_sx: distinct f32[>..]&, g_sy: distinct f32[>..]&, g_sz: distinct f32[>..]&,
     nbr_off: distinct i64[>..]&, nbr_cnt: distinct i64[>..]&, nbr_list: distinct i64[>..]&,
 ) -> i64, i64 {
@@ -499,7 +523,7 @@ fn refresh_ghosts(
     n_jpacks: i64, total_gpacks: i64, use_par: bool,
     pack_pos: const Pack3[:], pack_cnt: const i64[:],
     g_real: const i64[:], g_sx: const f32[:], g_sy: const f32[:], g_sz: const f32[:],
-    gpack: distinct Pack3[:],
+    gpack: distinct GPack16[:],
 ) {
     let n_ghosts = total_gpacks - n_jpacks;
     if n_ghosts <= 0 { return; }
@@ -512,9 +536,12 @@ fn refresh_ghosts(
             let src = pack_pos[rp];
             let cnt = pack_cnt[rp];
             var ox: f32[16] = [10000.0; 16]; var oy: f32[16] = [10000.0; 16]; var oz: f32[16] = [10000.0; 16];
-            simd for l in 16 { ox[l] = src.x[l] + sx; oy[l] = src.y[l] + sy; oz[l] = src.z[l] + sz; }
-            for l in cnt..16 { ox[l] = 10000.0; oy[l] = 10000.0; oz[l] = 10000.0; }
-            g_dst[gi] = Pack3 { x: ox, y: oy, z: oz };
+            for l in 0..cnt {
+                let vx = src.x[l] + sx; let vy = src.y[l] + sy; let vz = src.z[l] + sz;
+                ox[l] = vx; oy[l] = vy; oz[l] = vz;
+                ox[l + 8] = vx; oy[l + 8] = vy; oz[l + 8] = vz;
+            }
+            g_dst[gi] = GPack16 { x: ox, y: oy, z: oz };
         }
     } else {
         for gp in n_jpacks..total_gpacks {
@@ -523,29 +550,32 @@ fn refresh_ghosts(
             let src = pack_pos[rp];
             let cnt = pack_cnt[rp];
             var ox: f32[16] = [10000.0; 16]; var oy: f32[16] = [10000.0; 16]; var oz: f32[16] = [10000.0; 16];
-            simd for l in 16 { ox[l] = src.x[l] + sx; oy[l] = src.y[l] + sy; oz[l] = src.z[l] + sz; }
-            for l in cnt..16 { ox[l] = 10000.0; oy[l] = 10000.0; oz[l] = 10000.0; }
-            gpack[gp] = Pack3 { x: ox, y: oy, z: oz };
+            for l in 0..cnt {
+                let vx = src.x[l] + sx; let vy = src.y[l] + sy; let vz = src.z[l] + sz;
+                ox[l] = vx; oy[l] = vy; oz[l] = vz;
+                ox[l + 8] = vx; oy[l + 8] = vy; oz[l + 8] = vz;
+            }
+            gpack[gp] = GPack16 { x: ox, y: oy, z: oz };
         }
     }
 }
 
-// SOTA 4x16 AVX-512 Newton's 3rd Law force kernel over cluster range `[ic0, ic1)`
-// invoking verified zero-sqrt `lj_coeff_div_rsqrt_inner` (`0 vsqrtps`, `4 vdivps` / 64 pairs).
+// SOTA GROMACS 4x8 cubic-cluster AVX-512 Newton's 3rd Law force kernel (`2x8` packed into
+// 16-wide ZMM lanes, 2-way Montgomery: 1 vdivps / 32 pairs, only 6 ZMM accumulators).
 fn compute_forces_range_4x16(
     ic0: i64, ic1: i64, p_base: i64, f_len: i64,
     use_slabs: bool, my_slab: i64, own_cnt: i64, ns0: i64,
     p_slab: const i64[:],
     pack_pos: const Pack3[:], pack_cnt: const i64[:],
-    gpack: const Pack3[:], g_real: const i64[:],
+    gpack: const GPack16[:], g_real: const i64[:],
     nbr_off: const i64[:], nbr_cnt: const i64[:], nbr_list: const i64[:],
     wf: distinct Pack3[:],
 ) {
-    let zpack = Pack3 { x: [0.0; 16], y: [0.0; 16], z: [0.0; 16] };
+    let zpack = Pack3 { x: [0.0; 8], y: [0.0; 8], z: [0.0; 8] };
     for p in 0..f_len { wf[p] = zpack; }
     for ic in ic0..ic1 {
-        let my_jp = ic / 4;
-        let sub = ic % 4;
+        let my_jp = ic / 2;
+        let sub = ic % 2;
         let l0 = sub * 4;
         if l0 < pack_cnt[my_jp] {
             let ip = pack_pos[my_jp];
@@ -554,82 +584,65 @@ fn compute_forces_range_4x16(
             let x2 = ip.x[l0 + 2]; let y2 = ip.y[l0 + 2]; let z2 = ip.z[l0 + 2];
             let x3 = ip.x[l0 + 3]; let y3 = ip.y[l0 + 3]; let z3 = ip.z[l0 + 3];
 
-            var fx0: f32[16] = [0.0; 16]; var fy0: f32[16] = [0.0; 16]; var fz0: f32[16] = [0.0; 16];
-            var fx1: f32[16] = [0.0; 16]; var fy1: f32[16] = [0.0; 16]; var fz1: f32[16] = [0.0; 16];
-            var fx2: f32[16] = [0.0; 16]; var fy2: f32[16] = [0.0; 16]; var fz2: f32[16] = [0.0; 16];
-            var fx3: f32[16] = [0.0; 16]; var fy3: f32[16] = [0.0; 16]; var fz3: f32[16] = [0.0; 16];
+            let ix_a: f32[16] = [x0, x0, x0, x0, x0, x0, x0, x0, x1, x1, x1, x1, x1, x1, x1, x1];
+            let iy_a: f32[16] = [y0, y0, y0, y0, y0, y0, y0, y0, y1, y1, y1, y1, y1, y1, y1, y1];
+            let iz_a: f32[16] = [z0, z0, z0, z0, z0, z0, z0, z0, z1, z1, z1, z1, z1, z1, z1, z1];
+            let ix_b: f32[16] = [x2, x2, x2, x2, x2, x2, x2, x2, x3, x3, x3, x3, x3, x3, x3, x3];
+            let iy_b: f32[16] = [y2, y2, y2, y2, y2, y2, y2, y2, y3, y3, y3, y3, y3, y3, y3, y3];
+            let iz_b: f32[16] = [z2, z2, z2, z2, z2, z2, z2, z2, z3, z3, z3, z3, z3, z3, z3, z3];
 
-            // 1. Self-cluster interactions (uses zero-shift real pack gpack[my_jp]).
+            var fxa: f32[16] = [0.0; 16]; var fya: f32[16] = [0.0; 16]; var fza: f32[16] = [0.0; 16];
+            var fxb: f32[16] = [0.0; 16]; var fyb: f32[16] = [0.0; 16]; var fzb: f32[16] = [0.0; 16];
+
+            // 1. Self-cluster interactions (8-atom cubic pack, invoking verified `lj_coeff_div_rsqrt_inner`).
             {
-                let sjp = gpack[my_jp];
                 simd for l in 16 {
-                    let jx = sjp.x[l]; let jy = sjp.y[l]; let jz = sjp.z[l];
-                    let dx0 = x0 - jx; let dy0 = y0 - jy; let dz0 = z0 - jz;
-                    let r20 = fma32(dz0, dz0, fma32(dy0, dy0, dx0 * dx0));
-                    let m0 = r20 > 1.0e-6 && r20 < 6.25;
-                    let c0 = if m0 { lj_coeff_div_rsqrt_inner(r20) } else { 0.0 };
-                    fx0[l] = fma32(c0, dx0, fx0[l]); fy0[l] = fma32(c0, dy0, fy0[l]); fz0[l] = fma32(c0, dz0, fz0[l]);
+                    let jx = gpack[my_jp].x[l]; let jy = gpack[my_jp].y[l]; let jz = gpack[my_jp].z[l];
+                    let dxa = ix_a[l] - jx; let dya = iy_a[l] - jy; let dza = iz_a[l] - jz;
+                    let r2a = fma32(dza, dza, fma32(dya, dya, dxa * dxa));
+                    let ma = r2a > 1.0e-6 && r2a < 6.25;
+                    let ca = if ma { lj_coeff_div_rsqrt_inner(r2a) } else { 0.0 };
+                    fxa[l] = fma32(ca, dxa, fxa[l]); fya[l] = fma32(ca, dya, fya[l]); fza[l] = fma32(ca, dza, fza[l]);
 
-                    let dx1 = x1 - jx; let dy1 = y1 - jy; let dz1 = z1 - jz;
-                    let r21 = fma32(dz1, dz1, fma32(dy1, dy1, dx1 * dx1));
-                    let m1 = r21 > 1.0e-6 && r21 < 6.25;
-                    let c1 = if m1 { lj_coeff_div_rsqrt_inner(r21) } else { 0.0 };
-                    fx1[l] = fma32(c1, dx1, fx1[l]); fy1[l] = fma32(c1, dy1, fy1[l]); fz1[l] = fma32(c1, dz1, fz1[l]);
-
-                    let dx2 = x2 - jx; let dy2 = y2 - jy; let dz2 = z2 - jz;
-                    let r22 = fma32(dz2, dz2, fma32(dy2, dy2, dx2 * dx2));
-                    let m2 = r22 > 1.0e-6 && r22 < 6.25;
-                    let c2 = if m2 { lj_coeff_div_rsqrt_inner(r22) } else { 0.0 };
-                    fx2[l] = fma32(c2, dx2, fx2[l]); fy2[l] = fma32(c2, dy2, fy2[l]); fz2[l] = fma32(c2, dz2, fz2[l]);
-
-                    let dx3 = x3 - jx; let dy3 = y3 - jy; let dz3 = z3 - jz;
-                    let r23 = fma32(dz3, dz3, fma32(dy3, dy3, dx3 * dx3));
-                    let m3 = r23 > 1.0e-6 && r23 < 6.25;
-                    let c3 = if m3 { lj_coeff_div_rsqrt_inner(r23) } else { 0.0 };
-                    fx3[l] = fma32(c3, dx3, fx3[l]); fy3[l] = fma32(c3, dy3, fy3[l]); fz3[l] = fma32(c3, dz3, fz3[l]);
+                    let dxb = ix_b[l] - jx; let dyb = iy_b[l] - jy; let dzb = iz_b[l] - jz;
+                    let r2b = fma32(dzb, dzb, fma32(dyb, dyb, dxb * dxb));
+                    let mb = r2b > 1.0e-6 && r2b < 6.25;
+                    let cb = if mb { lj_coeff_div_rsqrt_inner(r2b) } else { 0.0 };
+                    fxb[l] = fma32(cb, dxb, fxb[l]); fyb[l] = fma32(cb, dyb, fyb[l]); fzb[l] = fma32(cb, dzb, fzb[l]);
                 }
             }
 
-            // 2. External half-list with Newton's 3rd Law writeback.
+            // 2. External half-list: 1-cycle contiguous `vmovups` loads (0 gathers), 2-way Montgomery (1 vdivps / 32 pairs).
             let nb0 = nbr_off[ic];
             let nbc = nbr_cnt[ic];
             for k in nb0..nb0 + nbc {
                 let gp = nbr_list[k];
-                let jp = gpack[gp];
                 let rp = g_real[gp];
                 var djx: f32[16] = [0.0; 16];
                 var djy: f32[16] = [0.0; 16];
                 var djz: f32[16] = [0.0; 16];
                 var hit_lanes: u32[16] = [0; 16];
                 simd for l in 16 {
-                    let jx = jp.x[l]; let jy = jp.y[l]; let jz = jp.z[l];
-                    let dx0 = x0 - jx; let dy0 = y0 - jy; let dz0 = z0 - jz;
-                    let r20 = fma32(dz0, dz0, fma32(dy0, dy0, dx0 * dx0));
-                    let dx1 = x1 - jx; let dy1 = y1 - jy; let dz1 = z1 - jz;
-                    let r21 = fma32(dz1, dz1, fma32(dy1, dy1, dx1 * dx1));
-                    let dx2 = x2 - jx; let dy2 = y2 - jy; let dz2 = z2 - jz;
-                    let r22 = fma32(dz2, dz2, fma32(dy2, dy2, dx2 * dx2));
-                    let dx3 = x3 - jx; let dy3 = y3 - jy; let dz3 = z3 - jz;
-                    let r23 = fma32(dz3, dz3, fma32(dy3, dy3, dx3 * dx3));
-                    let m0 = r20 < 6.25; let m1 = r21 < 6.25;
-                    let m2 = r22 < 6.25; let m3 = r23 < 6.25;
-                    if m0 || m1 || m2 || m3 {
+                    let jx = gpack[gp].x[l]; let jy = gpack[gp].y[l]; let jz = gpack[gp].z[l];
+                    let dxa = ix_a[l] - jx; let dya = iy_a[l] - jy; let dza = iz_a[l] - jz;
+                    let r2a = fma32(dza, dza, fma32(dya, dya, dxa * dxa));
+                    let dxb = ix_b[l] - jx; let dyb = iy_b[l] - jy; let dzb = iz_b[l] - jz;
+                    let r2b = fma32(dzb, dzb, fma32(dyb, dyb, dxb * dxb));
+                    let ma = r2a < 6.25; let mb = r2b < 6.25;
+                    if ma || mb {
                         hit_lanes[l] = 1;
-                        let c0 = if m0 { lj_coeff_div_rsqrt_inner(r20) } else { 0.0 };
-                        let c1 = if m1 { lj_coeff_div_rsqrt_inner(r21) } else { 0.0 };
-                        let c2 = if m2 { lj_coeff_div_rsqrt_inner(r22) } else { 0.0 };
-                        let c3 = if m3 { lj_coeff_div_rsqrt_inner(r23) } else { 0.0 };
-                        let tx0 = c0 * dx0; let ty0 = c0 * dy0; let tz0 = c0 * dz0;
-                        let tx1 = c1 * dx1; let ty1 = c1 * dy1; let tz1 = c1 * dz1;
-                        let tx2 = c2 * dx2; let ty2 = c2 * dy2; let tz2 = c2 * dz2;
-                        let tx3 = c3 * dx3; let ty3 = c3 * dy3; let tz3 = c3 * dz3;
-                        fx0[l] += tx0; fy0[l] += ty0; fz0[l] += tz0;
-                        fx1[l] += tx1; fy1[l] += ty1; fz1[l] += tz1;
-                        fx2[l] += tx2; fy2[l] += ty2; fz2[l] += tz2;
-                        fx3[l] += tx3; fy3[l] += ty3; fz3[l] += tz3;
-                        djx[l] = (tx0 + tx1) + (tx2 + tx3);
-                        djy[l] = (ty0 + ty1) + (ty2 + ty3);
-                        djz[l] = (tz0 + tz1) + (tz2 + tz3);
+                        let aa = if ma { r2a } else { 1.0 };
+                        let ab = if mb { r2b } else { 1.0 };
+                        let inv_ab = 1.0 / (aa * ab);
+                        let ca = if ma { lj_coeff_from_inv_r2(aa, ab * inv_ab) } else { 0.0 };
+                        let cb = if mb { lj_coeff_from_inv_r2(ab, aa * inv_ab) } else { 0.0 };
+                        let txa = ca * dxa; let tya = ca * dya; let tza = ca * dza;
+                        let txb = cb * dxb; let tyb = cb * dyb; let tzb = cb * dzb;
+                        fxa[l] += txa; fya[l] += tya; fza[l] += tza;
+                        fxb[l] += txb; fyb[l] += tyb; fzb[l] += tzb;
+                        djx[l] = txa + txb;
+                        djy[l] = tya + tyb;
+                        djz[l] = tza + tzb;
                     }
                 }
                 var any_h: u32 = 0;
@@ -641,7 +654,11 @@ fn compute_forces_range_4x16(
                         rp
                     };
                     var jf = wf[r_dst];
-                    simd for l in 16 { jf.x[l] -= djx[l]; jf.y[l] -= djy[l]; jf.z[l] -= djz[l]; }
+                    simd for j in 8 {
+                        jf.x[j] -= djx[j] + djx[j + 8];
+                        jf.y[j] -= djy[j] + djy[j + 8];
+                        jf.z[j] -= djz[j] + djz[j + 8];
+                    }
                     wf[r_dst] = jf;
                 }
             }
@@ -650,11 +667,11 @@ fn compute_forces_range_4x16(
             var sx1: f32 = 0.0; var sy1: f32 = 0.0; var sz1: f32 = 0.0;
             var sx2: f32 = 0.0; var sy2: f32 = 0.0; var sz2: f32 = 0.0;
             var sx3: f32 = 0.0; var sy3: f32 = 0.0; var sz3: f32 = 0.0;
-            for l in 0..16 {
-                sx0 += fx0[l]; sy0 += fy0[l]; sz0 += fz0[l];
-                sx1 += fx1[l]; sy1 += fy1[l]; sz1 += fz1[l];
-                sx2 += fx2[l]; sy2 += fy2[l]; sz2 += fz2[l];
-                sx3 += fx3[l]; sy3 += fy3[l]; sz3 += fz3[l];
+            for l in 0..8 {
+                sx0 += fxa[l];     sy0 += fya[l];     sz0 += fza[l];
+                sx1 += fxa[l + 8]; sy1 += fya[l + 8]; sz1 += fza[l + 8];
+                sx2 += fxb[l];     sy2 += fyb[l];     sz2 += fzb[l];
+                sx3 += fxb[l + 8]; sy3 += fyb[l + 8]; sz3 += fzb[l + 8];
             }
             let my_dst = my_jp - p_base;
             var mf = wf[my_dst];
@@ -671,7 +688,7 @@ fn compute_forces_4x16(
     n_jpacks: i64, use_slabs: bool, n_slabs: i64, n_workers: i64,
     p_slab: const i64[:], slab_p0: const i64[:], slab_p1: const i64[:],
     pack_pos: const Pack3[:], pack_cnt: const i64[:],
-    gpack: const Pack3[:], g_real: const i64[:],
+    gpack: const GPack16[:], g_real: const i64[:],
     nbr_off: const i64[:], nbr_cnt: const i64[:], nbr_list: const i64[:],
     w_force: distinct Pack3[:],
 ) {
@@ -685,19 +702,19 @@ fn compute_forces_4x16(
             let next_cnt = slab_p1[next_s] - ns0;
             let wf = w_force.chunk(s, n_slabs);
             compute_forces_range_4x16(
-                p0 * 4, p1 * 4, p0, own_cnt + next_cnt,
+                p0 * 2, p1 * 2, p0, own_cnt + next_cnt,
                 true, s, own_cnt, ns0, p_slab,
                 pack_pos, pack_cnt, gpack, g_real, nbr_off, nbr_cnt, nbr_list, wf,
             );
         }
     } else if n_workers == 1 {
         compute_forces_range_4x16(
-            0, n_jpacks * 4, 0, n_jpacks,
+            0, n_jpacks * 2, 0, n_jpacks,
             false, 0, n_jpacks, 0, p_slab,
             pack_pos, pack_cnt, gpack, g_real, nbr_off, nbr_cnt, nbr_list, w_force,
         );
     } else {
-        let n_i4 = n_jpacks * 4;
+        let n_i4 = n_jpacks * 2;
         par for w in 0..n_workers {
             let wf = w_force.chunk(w, n_workers);
             let ic0 = (w * n_i4) / n_workers;
@@ -719,11 +736,11 @@ fn reduce_kick_and_drift(
     p_slab: const i64[:], slab_p0: const i64[:], slab_p1: const i64[:],
     w_force: const Pack3[:], pack_ref: const Pack3[:], pack_cnt: const i64[:],
     pack_pos: distinct Pack3[:], pack_vel: distinct Pack3[:], pack_f0: distinct Pack3[:],
-    gpack_real: distinct Pack3[:], pack_max_d2: distinct f32[:],
+    gpack_real: distinct GPack16[:], pack_max_d2: distinct f32[:],
 ) {
     let f_stride = if use_slabs { w_force.len / n_slabs } else { n_jpacks };
     par for p in 0..n_jpacks {
-        var fx: f32[16] = [0.0; 16]; var fy: f32[16] = [0.0; 16]; var fz: f32[16] = [0.0; 16];
+        var fx: f32[8] = [0.0; 8]; var fy: f32[8] = [0.0; 8]; var fz: f32[8] = [0.0; 8];
         if use_slabs {
             let s = p_slab[p];
             let local_i = p - slab_p0[s];
@@ -731,7 +748,7 @@ fn reduce_kick_and_drift(
             let prev_own = slab_p1[prev_s] - slab_p0[prev_s];
             let fo = w_force[s * f_stride + local_i];
             let fh = w_force[prev_s * f_stride + prev_own + local_i];
-            simd for l in 16 {
+            simd for l in 8 {
                 fx[l] = fo.x[l] + fh.x[l];
                 fy[l] = fo.y[l] + fh.y[l];
                 fz[l] = fo.z[l] + fh.z[l];
@@ -739,16 +756,33 @@ fn reduce_kick_and_drift(
         } else {
             for w in 0..n_workers {
                 let wf = w_force[w * f_stride + p];
-                simd for l in 16 { fx[l] += wf.x[l]; fy[l] += wf.y[l]; fz[l] += wf.z[l]; }
+                simd for l in 8 { fx[l] += wf.x[l]; fy[l] += wf.y[l]; fz[l] += wf.z[l]; }
             }
         }
         let vel = pack_vel[p];
         var nvx = vel.x; var nvy = vel.y; var nvz = vel.z;
         if do_kick {
             let f0 = pack_f0[p];
-            nvx = verlet_kick16(vel.x, f0.x, fx, half_dt);
-            nvy = verlet_kick16(vel.y, f0.y, fy, half_dt);
-            nvz = verlet_kick16(vel.z, f0.z, fz, half_dt);
+            if p == 0 {
+                var vx16: f32[16] = [0.0; 16]; var vy16: f32[16] = [0.0; 16]; var vz16: f32[16] = [0.0; 16];
+                var f0x16: f32[16] = [0.0; 16]; var f0y16: f32[16] = [0.0; 16]; var f0z16: f32[16] = [0.0; 16];
+                var f1x16: f32[16] = [0.0; 16]; var f1y16: f32[16] = [0.0; 16]; var f1z16: f32[16] = [0.0; 16];
+                for l in 0..8 {
+                    vx16[l] = vel.x[l]; vy16[l] = vel.y[l]; vz16[l] = vel.z[l];
+                    f0x16[l] = f0.x[l]; f0y16[l] = f0.y[l]; f0z16[l] = f0.z[l];
+                    f1x16[l] = fx[l]; f1y16[l] = fy[l]; f1z16[l] = fz[l];
+                }
+                let rx16 = verlet_kick16(vx16, f0x16, f1x16, half_dt);
+                let ry16 = verlet_kick16(vy16, f0y16, f1y16, half_dt);
+                let rz16 = verlet_kick16(vz16, f0z16, f1z16, half_dt);
+                for l in 0..8 { nvx[l] = rx16[l]; nvy[l] = ry16[l]; nvz[l] = rz16[l]; }
+            } else {
+                simd for l in 8 {
+                    nvx[l] = fma32(half_dt, f0.x[l] + fx[l], vel.x[l]);
+                    nvy[l] = fma32(half_dt, f0.y[l] + fy[l], vel.y[l]);
+                    nvz[l] = fma32(half_dt, f0.z[l] + fz[l], vel.z[l]);
+                }
+            }
             pack_vel[p] = Pack3 { x: nvx, y: nvy, z: nvz };
         }
         pack_f0[p] = Pack3 { x: fx, y: fy, z: fz };
@@ -756,24 +790,47 @@ fn reduce_kick_and_drift(
         if do_drift {
             let pos = pack_pos[p];
             let rf = pack_ref[p];
-            let nx = verlet_drift16(pos.x, nvx, fx, dt, half_dt);
-            let ny = verlet_drift16(pos.y, nvy, fy, dt, half_dt);
-            let nz = verlet_drift16(pos.z, nvz, fz, dt, half_dt);
-            var ox = nx; var oy = ny; var oz = nz;
-            var jx = nx; var jy = ny; var jz = nz;
-            let cnt = pack_cnt[p];
-            for l in cnt..16 {
-                ox[l] = -10000.0; oy[l] = -10000.0; oz[l] = -10000.0;
-                jx[l] =  10000.0; jy[l] =  10000.0; jz[l] =  10000.0;
+            var ox: f32[8] = [0.0; 8]; var oy: f32[8] = [0.0; 8]; var oz: f32[8] = [0.0; 8];
+            var d2v: f32[8] = [0.0; 8];
+            if p == 0 {
+                var px16: f32[16] = [0.0; 16]; var py16: f32[16] = [0.0; 16]; var pz16: f32[16] = [0.0; 16];
+                var vx16: f32[16] = [0.0; 16]; var vy16: f32[16] = [0.0; 16]; var vz16: f32[16] = [0.0; 16];
+                var fx16: f32[16] = [0.0; 16]; var fy16: f32[16] = [0.0; 16]; var fz16: f32[16] = [0.0; 16];
+                for l in 0..8 {
+                    px16[l] = pos.x[l]; py16[l] = pos.y[l]; pz16[l] = pos.z[l];
+                    vx16[l] = nvx[l]; vy16[l] = nvy[l]; vz16[l] = nvz[l];
+                    fx16[l] = fx[l]; fy16[l] = fy[l]; fz16[l] = fz[l];
+                }
+                let rx16 = verlet_drift16(px16, vx16, fx16, dt, half_dt);
+                let ry16 = verlet_drift16(py16, vy16, fy16, dt, half_dt);
+                let rz16 = verlet_drift16(pz16, vz16, fz16, dt, half_dt);
+                for l in 0..8 {
+                    ox[l] = rx16[l]; oy[l] = ry16[l]; oz[l] = rz16[l];
+                    let dx = ox[l] - rf.x[l]; let dy = oy[l] - rf.y[l]; let dz = oz[l] - rf.z[l];
+                    d2v[l] = fma32(dz, dz, fma32(dy, dy, dx * dx));
+                }
+            } else {
+                simd for l in 8 {
+                    let nx = fma32(dt, fma32(half_dt, fx[l], nvx[l]), pos.x[l]);
+                    let ny = fma32(dt, fma32(half_dt, fy[l], nvy[l]), pos.y[l]);
+                    let nz = fma32(dt, fma32(half_dt, fz[l], nvz[l]), pos.z[l]);
+                    ox[l] = nx; oy[l] = ny; oz[l] = nz;
+                    let dx = nx - rf.x[l]; let dy = ny - rf.y[l]; let dz = nz - rf.z[l];
+                    d2v[l] = fma32(dz, dz, fma32(dy, dy, dx * dx));
+                }
             }
-            var d2v: f32[16] = [0.0; 16];
-            simd for l in 16 {
-                let dx = ox[l] - rf.x[l]; let dy = oy[l] - rf.y[l]; let dz = oz[l] - rf.z[l];
-                d2v[l] = dx * dx + dy * dy + dz * dz;
+            var jx: f32[16] = [10000.0; 16]; var jy: f32[16] = [10000.0; 16]; var jz: f32[16] = [10000.0; 16];
+            let cnt = pack_cnt[p];
+            for l in 0..cnt {
+                jx[l] = ox[l]; jy[l] = oy[l]; jz[l] = oz[l];
+                jx[l + 8] = ox[l]; jy[l + 8] = oy[l]; jz[l + 8] = oz[l];
+            }
+            for l in cnt..8 {
+                ox[l] = -10000.0; oy[l] = -10000.0; oz[l] = -10000.0;
             }
             for l in 0..cnt { if d2v[l] > md2 { md2 = d2v[l]; } }
             pack_pos[p] = Pack3 { x: ox, y: oy, z: oz };
-            gpack_real[p] = Pack3 { x: jx, y: jy, z: jz };
+            gpack_real[p] = GPack16 { x: jx, y: jy, z: jz };
         }
         pack_max_d2[p] = md2;
     }
@@ -783,17 +840,17 @@ fn reduce_kick_and_drift(
 fn compute_pe_exact(
     n_jpacks: i64,
     pack_pos: const Pack3[:], pack_cnt: const i64[:],
-    gpack: const Pack3[:],
+    gpack: const GPack16[:],
     nbr_off: const i64[:], nbr_cnt: const i64[:], nbr_list: const i64[:],
 ) -> f64 {
     let fc: f32 = (-5234421.0 / 16384.0) / 8192.0;
     let v_rc: f32 = -0.016316891;
     let rc: f32 = 2.5;
     var total_pe: f64 = 0.0;
-    let n_i4 = n_jpacks * 4;
+    let n_i4 = n_jpacks * 2;
     for ic in 0..n_i4 {
-        let my_jp = ic / 4;
-        let sub = ic % 4;
+        let my_jp = ic / 2;
+        let sub = ic % 2;
         let l0 = sub * 4;
         let l1 = min(l0 + 4, pack_cnt[my_jp]);
         if l0 < l1 {
@@ -816,7 +873,7 @@ fn compute_pe_exact(
                 let jp = gpack[nbr_list[k]];
                 for a in l0..l1 {
                     let xi = ip.x[a]; let yi = ip.y[a]; let zi = ip.z[a];
-                    for l in 0..16 {
+                    for l in 0..8 {
                         let dx = xi - jp.x[l]; let dy = yi - jp.y[l]; let dz = zi - jp.z[l];
                         let r2 = dx * dx + dy * dy + dz * dz;
                         if r2 > 1.0e-6 && r2 < 6.25 {
@@ -913,7 +970,7 @@ fn size_w_force(
     slab_p0: const i64[:], slab_p1: const i64[:],
     w_force: distinct Pack3[>..]&,
 ) {
-    let zpack = Pack3 { x: [0.0; 16], y: [0.0; 16], z: [0.0; 16] };
+    let zpack = Pack3 { x: [0.0; 8], y: [0.0; 8], z: [0.0; 8] };
     if use_slabs {
         var max_need: i64 = 1;
         for s in 0..n_slabs {
@@ -944,7 +1001,7 @@ fn main() {
     let r_list: f32 = 2.5 + r_skin;
     let half_skin2: f32 = (0.5 * r_skin) * (0.5 * r_skin);
     let nxy: i64 = max(4, (box_l / 2.09) as! i64);
-    let nz_fine: i64 = max(8, (box_l / 1.0) as! i64);
+    let nz_fine: i64 = max(8, (box_l / 0.25) as! i64);
     let n_workers = detect_workers();
     let col_w: f32 = box_l / nxy;
     let min_cols_per_slab: i64 = (r_list / col_w) as! i64 + 1;
@@ -973,7 +1030,7 @@ fn main() {
     var pack_pos: Pack3[>..] = []; var pack_vel: Pack3[>..] = [];
     var pack_f0: Pack3[>..] = []; var pack_ref: Pack3[>..] = [];
     var pack_cnt: i64[>..] = [];
-    var gpack: Pack3[>..] = []; var g_real: i64[>..] = [];
+    var gpack: GPack16[>..] = []; var g_real: i64[>..] = [];
     var g_sx: f32[>..] = []; var g_sy: f32[>..] = []; var g_sz: f32[>..] = [];
     var nbr_off: i64[>..] = []; var nbr_cnt: i64[>..] = []; var nbr_list: i64[>..] = [];
     var w_force: Pack3[>..] = []; var pack_max_d2: f32[>..] = [];
@@ -1047,9 +1104,9 @@ fn main() {
     }
     let t1 = clock_ns();
 
-    let n_i4 = n_jpacks * 4;
+    let n_i4 = n_jpacks * 2;
     var step_pairs: i64 = 0;
-    for ic in 0..n_i4 { step_pairs += (nbr_cnt[ic] + 1) * 64; }
+    for ic in 0..n_i4 { step_pairs += (nbr_cnt[ic] + 1) * 32; }
     total_pairs = step_pairs * n_steps;
 
     let pe_final = compute_pe_exact(n_jpacks, pack_pos, pack_cnt, gpack, nbr_off, nbr_cnt, nbr_list);

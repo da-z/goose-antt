@@ -88,10 +88,63 @@ checkfree fn eval_pme_pack16(pk: PairPack16, alpha: f32, rc2: f32) -> ForcePack1
     ForcePack16 { fx: fx, fy: fy, fz: fz }
 }
 
-// 2-pack interleaved (32 biomolecular PME+LJ pairs/call) with 2-way Montgomery batch inversion
-// (0.5 `vdivps` per 16 pairs, 0 `vsqrtps`, 0 libm calls).
+// 4-pack interleaved (64 biomolecular PME+LJ pairs/call) by const ref (zero stack copy!)
+// with 4-way Montgomery batch inversion (0.25 `vdivps` per 16 pairs!).
+checkfree inline fn pme_accum_4packs(
+    pa: const PairPack16&, pb: const PairPack16&,
+    pc: const PairPack16&, pd: const PairPack16&,
+    alpha: f32, rc2: f32,
+    acc: ForcePack16&,
+) {
+    simd for l in 16 {
+        let dxa = pa.dx[l]; let dya = pa.dy[l]; let dza = pa.dz[l];
+        let dxb = pb.dx[l]; let dyb = pb.dy[l]; let dzb = pb.dz[l];
+        let dxc = pc.dx[l]; let dyc = pc.dy[l]; let dzc = pc.dz[l];
+        let dxd = pd.dx[l]; let dyd = pd.dy[l]; let dzd = pd.dz[l];
+        let r2a = fma32(dza, dza, fma32(dya, dya, dxa * dxa));
+        let r2b = fma32(dzb, dzb, fma32(dyb, dyb, dxb * dxb));
+        let r2c = fma32(dzc, dzc, fma32(dyc, dyc, dxc * dxc));
+        let r2d = fma32(dzd, dzd, fma32(dyd, dyd, dxd * dxd));
+        let r2sa = max(0.015625, r2a); let r2sb = max(0.015625, r2b);
+        let r2sc = max(0.015625, r2c); let r2sd = max(0.015625, r2d);
+
+        let ira = rsqrt2_f32(r2sa); let irb = rsqrt2_f32(r2sb);
+        let irc = rsqrt2_f32(r2sc); let ird = rsqrt2_f32(r2sd);
+        let ir2a = ira * ira; let ir2b = irb * irb;
+        let ir2c = irc * irc; let ir2d = ird * ird;
+        let xa = alpha * (r2sa * ira); let xb = alpha * (r2sb * irb);
+        let xc = alpha * (r2sc * irc); let xd = alpha * (r2sd * ird);
+
+        // 4-way Montgomery batch inversion -> 1 single `vdivps` for 64 pairs!
+        let da = fma32(0.3275911, xa, 1.0); let db = fma32(0.3275911, xb, 1.0);
+        let dc = fma32(0.3275911, xc, 1.0); let dd = fma32(0.3275911, xd, 1.0);
+        let pab = da * db; let pcd = dc * dd;
+        let inv_4 = 1.0 / (pab * pcd);
+        let inv_ab = pcd * inv_4; let inv_cd = pab * inv_4;
+        let ta = db * inv_ab; let tb = da * inv_ab;
+        let tc = dd * inv_cd; let td = dc * inv_cd;
+
+        let ga = exp_neg_f32(xa * xa) * fma32(1.1283792, xa, erfcx_as_fma(ta));
+        let gb = exp_neg_f32(xb * xb) * fma32(1.1283792, xb, erfcx_as_fma(tb));
+        let gc = exp_neg_f32(xc * xc) * fma32(1.1283792, xc, erfcx_as_fma(tc));
+        let gd = exp_neg_f32(xd * xd) * fma32(1.1283792, xd, erfcx_as_fma(td));
+
+        let ir6a = (ir2a * ir2a) * ir2a; let ir6b = (ir2b * ir2b) * ir2b;
+        let ir6c = (ir2c * ir2c) * ir2c; let ir6d = (ir2d * ir2d) * ir2d;
+        let sa = if r2a < rc2 { fma32(pa.qq[l] * ga, ira * ir2a, (ir2a * ir6a) * fma32(pa.c12[l], ir6a, -pa.c6[l])) } else { 0.0 };
+        let sb = if r2b < rc2 { fma32(pb.qq[l] * gb, irb * ir2b, (ir2b * ir6b) * fma32(pb.c12[l], ir6b, -pb.c6[l])) } else { 0.0 };
+        let sc = if r2c < rc2 { fma32(pc.qq[l] * gc, irc * ir2c, (ir2c * ir6c) * fma32(pc.c12[l], ir6c, -pc.c6[l])) } else { 0.0 };
+        let sd = if r2d < rc2 { fma32(pd.qq[l] * gd, ird * ir2d, (ir2d * ir6d) * fma32(pd.c12[l], ir6d, -pd.c6[l])) } else { 0.0 };
+
+        acc.fx[l] = fma32(sd, dxd, fma32(sc, dxc, fma32(sb, dxb, fma32(sa, dxa, acc.fx[l]))));
+        acc.fy[l] = fma32(sd, dyd, fma32(sc, dyc, fma32(sb, dyb, fma32(sa, dya, acc.fy[l]))));
+        acc.fz[l] = fma32(sd, dzd, fma32(sc, dzc, fma32(sb, dzb, fma32(sa, dza, acc.fz[l]))));
+    }
+}
+
+// 2-pack interleaved (32 biomolecular PME+LJ pairs/call) by const ref
 checkfree inline fn pme_accum_2packs(
-    pa: PairPack16, pb: PairPack16, alpha: f32, rc2: f32,
+    pa: const PairPack16&, pb: const PairPack16&, alpha: f32, rc2: f32,
     acc: ForcePack16&,
 ) {
     simd for l in 16 {
@@ -233,6 +286,10 @@ fn main() {
         let p1 = ((w + 1) * n_packs) / n_workers;
         var acc = ForcePack16 { fx: [0.0; 16], fy: [0.0; 16], fz: [0.0; 16] };
         var p = p0;
+        while p + 4 <= p1 {
+            pme_accum_4packs(pool[p & 1023], pool[(p + 1) & 1023], pool[(p + 2) & 1023], pool[(p + 3) & 1023], alpha, rc2, acc);
+            p += 4;
+        }
         while p + 2 <= p1 {
             pme_accum_2packs(pool[p & 1023], pool[(p + 1) & 1023], alpha, rc2, acc);
             p += 2;

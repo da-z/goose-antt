@@ -54,10 +54,11 @@ checkfree inline fn pde_stencil_row(
                  + (c_rzm[i + 1] + c_rzp[i + 1]);
         let ud = fma32(w0_u, u0, r_u * nb_u);
         let cd = fma32(w0_c, c0, r_c * nb_c);
-        let un = ud + rho_dt * cd * ud * (1.0 - ud) - delta_dt * (1.0 - cd) * ud;
-        let cn = cd + supply_dt * (1.0 - cd) - uptake_dt * ud * cd;
-        u_out_row[i] = if un < 0.0 { 0.0 } else if un > 1.0 { 1.0 } else { un };
-        c_out_row[i] = if cn < 0.0 { 0.0 } else if cn > 1.0 { 1.0 } else { cn };
+        let om_c = 1.0 - cd;
+        let un = fma32(rho_dt * cd * (1.0 - ud) - delta_dt * om_c, ud, ud);
+        let cn = fma32(supply_dt, om_c, fma32(-uptake_dt * ud, cd, cd));
+        u_out_row[i] = min(1.0, max(0.0, un));
+        c_out_row[i] = min(1.0, max(0.0, cn));
     }
 }
 

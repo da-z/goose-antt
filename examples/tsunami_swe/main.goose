@@ -25,34 +25,31 @@ inline fn fma32(a: f32, b: f32, c: f32) -> f32 {
 
 // Zero-sqrt fast sqrt(x) for x >= 0 (1-NR bit-cast rsqrt, scaled 1.002x for safe wave speed).
 checkfree inline fn fast_sqrt_pos(x: f32) -> f32 {
-    let xc = if x < 1.0e-12 { 1.0e-12 } else { x };
+    let xc = max(1.0e-12, x);
     let y0 = binary::f32_of_bits(0x5f375a86 - (binary::bits_of_f32(xc) >> 1));
     let y1 = y0 * fma32(-0.5 * xc, y0 * y0, 1.5);
     return if x <= 1.0e-12 { 0.0 } else { xc * y1 * 1.002 };
 }
 
-// Full-row 2D Audusse-Rusanov finite-volume SWE update (`checkfree` direct AVX-512
-// `simd for x in 1..nx - 1`, 4-way Montgomery batch inversion, zero stack bounce buffers!).
-checkfree inline fn swe_row_step(
-    h_c: const f32[:], hu_c: const f32[:], hv_c: const f32[:], z_c: const f32[:],
-    h_s: const f32[:], hu_s: const f32[:], hv_s: const f32[:], z_s: const f32[:],
-    h_n: const f32[:], hu_n: const f32[:], hv_n: const f32[:], z_n: const f32[:],
-    h_out: distinct f32[:], hu_out: distinct f32[:], hv_out: distinct f32[:],
-    nx: i64,
+// Single 16-wide AVX-512 SWE strip (5-way Montgomery, 1 vdivps / 16 cells, zero tuple return).
+checkfree inline fn swe_strip16(
+    hc_s: const f32[:], huc_s: const f32[:], hvc_s: const f32[:], zc_s: const f32[:],
+    hs_s: const f32[:], hus_s: const f32[:], hvs_s: const f32[:], zs_s: const f32[:],
+    hn_s: const f32[:], hun_s: const f32[:], hvn_s: const f32[:], zn_s: const f32[:],
+    ho_s: distinct f32[:], huo_s: distinct f32[:], hvo_s: distinct f32[:],
     dt_dx: f32,
 )
-    requires nx >= 4
-        && h_c.len >= nx && hu_c.len >= nx && hv_c.len >= nx && z_c.len >= nx
-        && h_s.len >= nx && hu_s.len >= nx && hv_s.len >= nx && z_s.len >= nx
-        && h_n.len >= nx && hu_n.len >= nx && hv_n.len >= nx && z_n.len >= nx
-        && h_out.len >= nx && hu_out.len >= nx && hv_out.len >= nx
+    requires hc_s.len >= 18 && huc_s.len >= 18 && hvc_s.len >= 18 && zc_s.len >= 18
+        && hs_s.len >= 16 && hus_s.len >= 16 && hvs_s.len >= 16 && zs_s.len >= 16
+        && hn_s.len >= 16 && hun_s.len >= 16 && hvn_s.len >= 16 && zn_s.len >= 16
+        && ho_s.len >= 16 && huo_s.len >= 16 && hvo_s.len >= 16
 {
-    simd for x in 1..nx - 1 {
-        let hc = h_c[x]; let huc = hu_c[x]; let hvc = hv_c[x]; let zc = z_c[x];
-        let hw = h_c[x - 1]; let huw = hu_c[x - 1]; let hvw = hv_c[x - 1]; let zw = z_c[x - 1];
-        let he = h_c[x + 1]; let hue = hu_c[x + 1]; let hve = hv_c[x + 1]; let ze = z_c[x + 1];
-        let hs = h_s[x];     let hus = hu_s[x];     let hvs = hv_s[x];     let zs = z_s[x];
-        let hn = h_n[x];     let hun = hu_n[x];     let hvn = hv_n[x];     let zn = z_n[x];
+    simd for l in 16 {
+        let hc = hc_s[l + 1]; let huc = huc_s[l + 1]; let hvc = hvc_s[l + 1]; let zc = zc_s[l + 1];
+        let hw = hc_s[l];     let huw = huc_s[l];     let hvw = hvc_s[l];     let zw = zc_s[l];
+        let he = hc_s[l + 2]; let hue = huc_s[l + 2]; let hve = hvc_s[l + 2]; let ze = zc_s[l + 2];
+        let hs = hs_s[l];     let hus = hus_s[l];     let hvs = hvs_s[l];     let zs = zs_s[l];
+        let hn = hn_s[l];     let hun = hun_s[l];     let hvn = hvn_s[l];     let zn = zn_s[l];
 
         // 5-way Montgomery batch inversion: 1 single vdivps for center + all 4 neighbors!
         let dc = fma32(hc, hc, 0.0009765625);
@@ -76,7 +73,6 @@ checkfree inline fn swe_row_step(
         let uc = huc * ic;
         let vc = hvc * ic;
 
-        // West neighbor (x - 1)
         let uw = huw * iw; let vw = hvw * iw;
         let zs_w = swe_z_star(zw, zc);
         let h_wl = swe_h_recon(hw, zw, zs_w);
@@ -86,7 +82,6 @@ checkfree inline fn swe_row_step(
         let fw_hu = swe_rusanov_hu_flux(h_wl, uw, h_wr, uc, sw);
         let fw_hv = 0.5 * ((h_wl * uw * vw + h_wr * uc * vc) - sw * (h_wr * vc - h_wl * vw));
 
-        // East neighbor (x + 1)
         let ue = hue * ie; let ve = hve * ie;
         let zs_e = swe_z_star(zc, ze);
         let h_el = swe_h_recon(hc, zc, zs_e);
@@ -96,7 +91,6 @@ checkfree inline fn swe_row_step(
         let fe_hu = swe_rusanov_hu_flux(h_el, uc, h_er, ue, se);
         let fe_hv = 0.5 * ((h_el * uc * vc + h_er * ue * ve) - se * (h_er * ve - h_el * vc));
 
-        // South neighbor (row - 1, x)
         let us = hus * is_; let vs = hvs * is_;
         let zs_s = swe_z_star(zs, zc);
         let h_sl = swe_h_recon(hs, zs, zs_s);
@@ -106,7 +100,6 @@ checkfree inline fn swe_row_step(
         let fs_hv = swe_rusanov_hu_flux(h_sl, vs, h_sr, vc, ss);
         let fs_hu = 0.5 * ((h_sl * us * vs + h_sr * uc * vc) - ss * (h_sr * uc - h_sl * us));
 
-        // North neighbor (row + 1, x)
         let un = hun * in_; let vn = hvn * in_;
         let zs_n = swe_z_star(zc, zn);
         let h_nl = swe_h_recon(hc, zc, zs_n);
@@ -116,7 +109,6 @@ checkfree inline fn swe_row_step(
         let fn_hv = swe_rusanov_hu_flux(h_nl, vc, h_nr, vn, sn);
         let fn_hu = 0.5 * ((h_nl * uc * vc + h_nr * un * vn) - sn * (h_nr * un - h_nl * uc));
 
-        // Audusse (2004) well-balanced hydrostatic bed-slope source terms
         let src_x = HALF_G * (h_el * h_el - h_wr * h_wr);
         let src_y = HALF_G * (h_nl * h_nl - h_sr * h_sr);
 
@@ -124,9 +116,48 @@ checkfree inline fn swe_row_step(
         let hu_new = huc - dt_dx * ((fe_hu - fw_hu) + (fn_hu - fs_hu) - src_x);
         let hv_new = hvc - dt_dx * ((fe_hv - fw_hv) + (fn_hv - fs_hv) - src_y);
 
-        h_out[x] = h_new;
-        hu_out[x] = if h_new <= 1.0e-6 { 0.0 } else { hu_new };
-        hv_out[x] = if h_new <= 1.0e-6 { 0.0 } else { hv_new };
+        ho_s[l] = h_new;
+        huo_s[l] = if h_new <= 1.0e-6 { 0.0 } else { hu_new };
+        hvo_s[l] = if h_new <= 1.0e-6 { 0.0 } else { hv_new };
+    }
+}
+
+// Full-row 2D Audusse-Rusanov finite-volume SWE update (`checkfree` direct AVX-512
+// 16-wide strips + 1 overlapping 16-wide vector tail -> ZERO scalar tail!).
+checkfree inline fn swe_row_step(
+    h_c: const f32[:], hu_c: const f32[:], hv_c: const f32[:], z_c: const f32[:],
+    h_s: const f32[:], hu_s: const f32[:], hv_s: const f32[:], z_s: const f32[:],
+    h_n: const f32[:], hu_n: const f32[:], hv_n: const f32[:], z_n: const f32[:],
+    h_out: distinct f32[:], hu_out: distinct f32[:], hv_out: distinct f32[:],
+    nx: i64,
+    dt_dx: f32,
+)
+    requires nx >= 18
+        && h_c.len >= nx && hu_c.len >= nx && hv_c.len >= nx && z_c.len >= nx
+        && h_s.len >= nx && hu_s.len >= nx && hv_s.len >= nx && z_s.len >= nx
+        && h_n.len >= nx && hu_n.len >= nx && hv_n.len >= nx && z_n.len >= nx
+        && h_out.len >= nx && hu_out.len >= nx && hv_out.len >= nx
+{
+    var ix: i64 = 1;
+    while ix + 17 <= nx {
+        swe_strip16(
+            h_c[ix - 1 .. ix + 17], hu_c[ix - 1 .. ix + 17], hv_c[ix - 1 .. ix + 17], z_c[ix - 1 .. ix + 17],
+            h_s[ix .. ix + 16], hu_s[ix .. ix + 16], hv_s[ix .. ix + 16], z_s[ix .. ix + 16],
+            h_n[ix .. ix + 16], hu_n[ix .. ix + 16], hv_n[ix .. ix + 16], z_n[ix .. ix + 16],
+            h_out[ix .. ix + 16], hu_out[ix .. ix + 16], hv_out[ix .. ix + 16],
+            dt_dx,
+        );
+        ix += 16;
+    }
+    if ix < nx - 1 {
+        let b = nx - 17;
+        swe_strip16(
+            h_c[b - 1 .. b + 17], hu_c[b - 1 .. b + 17], hv_c[b - 1 .. b + 17], z_c[b - 1 .. b + 17],
+            h_s[b .. b + 16], hu_s[b .. b + 16], hv_s[b .. b + 16], z_s[b .. b + 16],
+            h_n[b .. b + 16], hu_n[b .. b + 16], hv_n[b .. b + 16], z_n[b .. b + 16],
+            h_out[b .. b + 16], hu_out[b .. b + 16], hv_out[b .. b + 16],
+            dt_dx,
+        );
     }
     // Left & right reflective boundaries
     h_out[0] = h_out[1];

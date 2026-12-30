@@ -50,7 +50,32 @@ checkfree fn accum_shell_simd(
     let m = acc.len;
     if r_row.len < m || r2_row.len < m { return; }
     simd for r in 0..m {
-        acc[r] = acc[r] + m2oc * r_row[r] + c2 * r2_row[r];
+        acc[r] = mul_add(c2, r2_row[r], mul_add(m2oc, r_row[r], acc[r]));
+    }
+}
+
+// 4-particle register-blocked AVX-512 FMA: loads refs[k, r] and refs_sq[k, r] ONCE for 4 particles!
+checkfree fn accum_shell_simd_4p(
+    a0: distinct f32[:],
+    a1: distinct f32[:],
+    a2: distinct f32[:],
+    a3: distinct f32[:],
+    r_row: const f32[:],
+    r2_row: const f32[:],
+    m0: f32, c0: f32,
+    m1: f32, c1: f32,
+    m2: f32, c2: f32,
+    m3: f32, c3: f32,
+) {
+    let m = a0.len;
+    if a1.len < m || a2.len < m || a3.len < m || r_row.len < m || r2_row.len < m { return; }
+    simd for r in 0..m {
+        let rv = r_row[r];
+        let r2v = r2_row[r];
+        a0[r] = mul_add(c0, r2v, mul_add(m0, rv, a0[r]));
+        a1[r] = mul_add(c1, r2v, mul_add(m1, rv, a1[r]));
+        a2[r] = mul_add(c2, r2v, mul_add(m2, rv, a2[r]));
+        a3[r] = mul_add(c3, r2v, mul_add(m3, rv, a3[r]));
     }
 }
 
@@ -75,10 +100,63 @@ fn match_particles_chunk(
     {
         return;
     }
-    var sq_acc: f32[512] = [0.0; 512];
-    let acc_slice = sq_acc[0..n_refs];
+    var sq0: f32[512] = [0.0; 512];
+    var sq1: f32[512] = [0.0; 512];
+    var sq2: f32[512] = [0.0; 512];
+    var sq3: f32[512] = [0.0; 512];
+    let a0 = sq0[0..n_refs];
+    let a1 = sq1[0..n_refs];
+    let a2 = sq2[0..n_refs];
+    let a3 = sq3[0..n_refs];
 
-    for lp in 0..n_p {
+    var lp: i64 = 0;
+    while lp + 4 <= n_p {
+        let pb0 = (p0 + lp) * d;
+        let pb1 = pb0 + d;
+        let pb2 = pb1 + d;
+        let pb3 = pb2 + d;
+        var n0: f32 = 0.0; var n1: f32 = 0.0; var n2: f32 = 0.0; var n3: f32 = 0.0;
+        for k in 0..d {
+            let o0 = obs[pb0 + k]; n0 += o0 * o0;
+            let o1 = obs[pb1 + k]; n1 += o1 * o1;
+            let o2 = obs[pb2 + k]; n2 += o2 * o2;
+            let o3 = obs[pb3 + k]; n3 += o3 * o3;
+        }
+        simd for r in 0..n_refs {
+            a0[r] = n0; a1[r] = n1; a2[r] = n2; a3[r] = n3;
+        }
+        for k in 0..d {
+            let o0 = obs[pb0 + k]; let c0 = ctf[pb0 + k];
+            let o1 = obs[pb1 + k]; let c1 = ctf[pb1 + k];
+            let o2 = obs[pb2 + k]; let c2 = ctf[pb2 + k];
+            let o3 = obs[pb3 + k]; let c3 = ctf[pb3 + k];
+            let rbase = k * n_refs;
+            accum_shell_simd_4p(
+                a0, a1, a2, a3,
+                refs[rbase..rbase + n_refs], refs_sq[rbase..rbase + n_refs],
+                -2.0 * o0 * c0, c0 * c0,
+                -2.0 * o1 * c1, c1 * c1,
+                -2.0 * o2 * c2, c2 * c2,
+                -2.0 * o3 * c3, c3 * c3,
+            );
+        }
+        var br0: i64 = 0; var ms0: f32 = a0[0];
+        var br1: i64 = 0; var ms1: f32 = a1[0];
+        var br2: i64 = 0; var ms2: f32 = a2[0];
+        var br3: i64 = 0; var ms3: f32 = a3[0];
+        for r in 1..n_refs {
+            if a0[r] < ms0 { ms0 = a0[r]; br0 = r; }
+            if a1[r] < ms1 { ms1 = a1[r]; br1 = r; }
+            if a2[r] < ms2 { ms2 = a2[r]; br2 = r; }
+            if a3[r] < ms3 { ms3 = a3[r]; br3 = r; }
+        }
+        best_ref[lp + 0] = br0; best_ll[lp + 0] = cryo_log_weight(min(256.0, max(0.0, ms0)), inv_2sig2);
+        best_ref[lp + 1] = br1; best_ll[lp + 1] = cryo_log_weight(min(256.0, max(0.0, ms1)), inv_2sig2);
+        best_ref[lp + 2] = br2; best_ll[lp + 2] = cryo_log_weight(min(256.0, max(0.0, ms2)), inv_2sig2);
+        best_ref[lp + 3] = br3; best_ll[lp + 3] = cryo_log_weight(min(256.0, max(0.0, ms3)), inv_2sig2);
+        lp += 4;
+    }
+    while lp < n_p {
         let pbase = (p0 + lp) * d;
         var obs_norm: f32 = 0.0;
         for k in 0..d {
@@ -86,29 +164,23 @@ fn match_particles_chunk(
             obs_norm += ov * ov;
         }
         simd for r in 0..n_refs {
-            acc_slice[r] = obs_norm;
+            a0[r] = obs_norm;
         }
         for k in 0..d {
             let ov = obs[pbase + k];
             let cv = ctf[pbase + k];
-            let m2oc = -2.0 * ov * cv;
-            let c2 = cv * cv;
             let rbase = k * n_refs;
-            accum_shell_simd(acc_slice, refs[rbase..rbase + n_refs], refs_sq[rbase..rbase + n_refs], m2oc, c2);
+            accum_shell_simd(a0, refs[rbase..rbase + n_refs], refs_sq[rbase..rbase + n_refs], -2.0 * ov * cv, cv * cv);
         }
-        // Find best orientation & AnTT-verified non-positive log-likelihood weight
         var best_r: i64 = 0;
-        var min_sq: f32 = acc_slice[0];
+        var min_sq: f32 = a0[0];
         for r in 1..n_refs {
-            let v = acc_slice[r];
-            if v < min_sq {
-                min_sq = v;
-                best_r = r;
-            }
+            let v = a0[r];
+            if v < min_sq { min_sq = v; best_r = r; }
         }
-        let clamped_sq: f32 = if min_sq < 0.0 { 0.0 } else if min_sq > 256.0 { 256.0 } else { min_sq };
         best_ref[lp] = best_r;
-        best_ll[lp] = cryo_log_weight(clamped_sq, inv_2sig2);
+        best_ll[lp] = cryo_log_weight(min(256.0, max(0.0, min_sq)), inv_2sig2);
+        lp += 1;
     }
 }
 

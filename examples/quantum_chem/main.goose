@@ -68,17 +68,17 @@ inline fn rcbrt3_f32(x: f32) -> f32 {
 // Pure-Goose branchless range-reduced `exp(-t)` for `t >= 0` (0 libm, 0 `floor`, 0 float-to-int cast).
 // Uses IEEE 754 magic-add `12582912.0` (`3 * 2^22`) to round `t / ln(2)` and extract integer `k` in 1 op.
 inline fn exp_neg_f32(t: f32) -> f32 {
-    let tc: f32 = if t > 88.0 { 88.0 } else { t };
+    let tc: f32 = min(88.0, t);
     let z: f32 = fma32(tc, 1.44269504, 12582912.0);
     let k: u32 = binary::bits_of_f32(z) & 0x3fffff;
     let kf: f32 = z - 12582912.0;
     let r: f32 = fma32(-kf, 1.4286068e-6, fma32(-kf, 0.69314575, tc));
     let nr: f32 = -r;
-    var poly: f32 = fma32(nr, 0.008333334, 0.041666668);
-    poly = fma32(nr, poly, 0.16666667);
-    poly = fma32(nr, poly, 0.5);
-    poly = fma32(nr, poly, 1.0);
-    poly = fma32(nr, poly, 1.0);
+    let nr2: f32 = nr * nr;
+    let p01: f32 = fma32(nr, 1.0, 1.0);
+    let p23: f32 = fma32(nr, 0.16666667, 0.5);
+    let p45: f32 = fma32(nr, 0.008333334, 0.041666668);
+    let poly: f32 = fma32(p45, nr2 * nr2, fma32(p23, nr2, p01));
     let scale: f32 = binary::f32_of_bits((127 - k) << 23);
     poly * scale
 }
@@ -132,14 +132,73 @@ inline fn boys_q6_estrin(u: f32, u2: f32, u4: f32) -> f32 {
     fma32(fma32(2415.8672, u2, b45), u4, fma32(b23, u2, b01))
 }
 
-// 2-pack interleaved (32 quartets/call) AVX-512 Boys F_0..F_4 accumulator with
-// Estrin+FMA polynomials and 2-way Montgomery batch inversion (0.5 `vdivps` per 16 quartets).
-checkfree inline fn boys_accum_2packs(ta: f32[16], tb: f32[16], acc: f32[16]&) {
+// 4-pack interleaved (64 quartets/call) AVX-512 Boys F_0..F_4 accumulator with
+// 4-way Montgomery batch inversion (0.25 `vdivps` per 16 quartets!).
+checkfree inline fn boys_accum_4packs(
+    ta: const f32[16]&, tb: const f32[16]&,
+    tc: const f32[16]&, td: const f32[16]&,
+    acc: distinct f32[16]&,
+) {
     simd for l in 16 {
-        let a = if ta[l] < 0.0 { 0.0 } else { ta[l] };
-        let b = if tb[l] < 0.0 { 0.0 } else { tb[l] };
-        let tsa = if a < 20.0 { a } else { 20.0 };
-        let tsb = if b < 20.0 { b } else { 20.0 };
+        let a = max(0.0, ta[l]); let b = max(0.0, tb[l]);
+        let c = max(0.0, tc[l]); let d = max(0.0, td[l]);
+        let tsa = min(20.0, a); let tsb = min(20.0, b);
+        let tsc = min(20.0, c); let tsd = min(20.0, d);
+        let ua = tsa * 0.049999997; let ub = tsb * 0.049999997;
+        let uc = tsc * 0.049999997; let ud = tsd * 0.049999997;
+        let u2a = ua * ua; let u2b = ub * ub; let u2c = uc * uc; let u2d = ud * ud;
+        let u4a = u2a * u2a; let u4b = u2b * u2b; let u4c = u2c * u2c; let u4d = u2d * u2d;
+        let pa = boys_p6_estrin(ua, u2a, u4a); let pb = boys_p6_estrin(ub, u2b, u4b);
+        let pc = boys_p6_estrin(uc, u2c, u4c); let pd = boys_p6_estrin(ud, u2d, u4d);
+        let qa = boys_q6_estrin(ua, u2a, u4a); let qb = boys_q6_estrin(ub, u2b, u4b);
+        let qc = boys_q6_estrin(uc, u2c, u4c); let qd = boys_q6_estrin(ud, u2d, u4d);
+        let pab = qa * qb; let pcd = qc * qd;
+        let inv4 = 1.0 / (pab * pcd);
+        let iab = pcd * inv4; let icd = pab * inv4;
+        let f4sa = pa * (qb * iab); let f4sb = pb * (qa * iab);
+        let f4sc = pc * (qd * icd); let f4sd = pd * (qc * icd);
+
+        let eta = exp_neg_f32(tsa); let etb = exp_neg_f32(tsb);
+        let etc = exp_neg_f32(tsc); let etd = exp_neg_f32(tsd);
+        let t2a = tsa + tsa; let t2b = tsb + tsb; let t2c = tsc + tsc; let t2d = tsd + tsd;
+        let f3sa = fma32(t2a, f4sa, eta) * 0.14285715; let f3sb = fma32(t2b, f4sb, etb) * 0.14285715;
+        let f3sc = fma32(t2c, f4sc, etc) * 0.14285715; let f3sd = fma32(t2d, f4sd, etd) * 0.14285715;
+        let f2sa = fma32(t2a, f3sa, eta) * 0.2; let f2sb = fma32(t2b, f3sb, etb) * 0.2;
+        let f2sc = fma32(t2c, f3sc, etc) * 0.2; let f2sd = fma32(t2d, f3sd, etd) * 0.2;
+        let f1sa = fma32(t2a, f2sa, eta) * 0.33333334; let f1sb = fma32(t2b, f2sb, etb) * 0.33333334;
+        let f1sc = fma32(t2c, f2sc, etc) * 0.33333334; let f1sd = fma32(t2d, f2sd, etd) * 0.33333334;
+        let f0sa = fma32(t2a, f1sa, eta); let f0sb = fma32(t2b, f1sb, etb);
+        let f0sc = fma32(t2c, f1sc, etc); let f0sd = fma32(t2d, f1sd, etd);
+
+        let isqa = rsqrt2_f32(max(20.0, a)); let isqb = rsqrt2_f32(max(20.0, b));
+        let isqc = rsqrt2_f32(max(20.0, c)); let isqd = rsqrt2_f32(max(20.0, d));
+        let i2ta = 0.5 * (isqa * isqa); let i2tb = 0.5 * (isqb * isqb);
+        let i2tc = 0.5 * (isqc * isqc); let i2td = 0.5 * (isqd * isqd);
+        let f0aa = boys_asymp_f0(isqa); let f0ab = boys_asymp_f0(isqb);
+        let f0ac = boys_asymp_f0(isqc); let f0ad = boys_asymp_f0(isqd);
+        let f1aa = i2ta * f0aa; let f1ab = i2tb * f0ab; let f1ac = i2tc * f0ac; let f1ad = i2td * f0ad;
+        let f2aa = (3.0 * i2ta) * f1aa; let f2ab = (3.0 * i2tb) * f1ab;
+        let f2ac = (3.0 * i2tc) * f1ac; let f2ad = (3.0 * i2td) * f1ad;
+        let f3aa = (5.0 * i2ta) * f2aa; let f3ab = (5.0 * i2tb) * f2ab;
+        let f3ac = (5.0 * i2tc) * f2ac; let f3ad = (5.0 * i2td) * f2ad;
+        let f4aa = (7.0 * i2ta) * f3aa; let f4ab = (7.0 * i2tb) * f3ab;
+        let f4ac = (7.0 * i2tc) * f3ac; let f4ad = (7.0 * i2td) * f3ad;
+
+        let sa = if a < 20.0 { f0sa + f1sa + f2sa + f3sa + f4sa } else { f0aa + f1aa + f2aa + f3aa + f4aa };
+        let sb = if b < 20.0 { f0sb + f1sb + f2sb + f3sb + f4sb } else { f0ab + f1ab + f2ab + f3ab + f4ab };
+        let sc = if c < 20.0 { f0sc + f1sc + f2sc + f3sc + f4sc } else { f0ac + f1ac + f2ac + f3ac + f4ac };
+        let sd = if d < 20.0 { f0sd + f1sd + f2sd + f3sd + f4sd } else { f0ad + f1ad + f2ad + f3ad + f4ad };
+        acc[l] += (sa + sb) + (sc + sd);
+    }
+}
+
+// 2-pack interleaved (32 quartets/call) AVX-512 Boys F_0..F_4 accumulator by const ref
+checkfree inline fn boys_accum_2packs(ta: const f32[16]&, tb: const f32[16]&, acc: distinct f32[16]&) {
+    simd for l in 16 {
+        let a = max(0.0, ta[l]);
+        let b = max(0.0, tb[l]);
+        let tsa = min(20.0, a);
+        let tsb = min(20.0, b);
         let ua = tsa * 0.049999997; let ub = tsb * 0.049999997;
         let u2a = ua * ua; let u2b = ub * ub;
         let u4a = u2a * u2a; let u4b = u2b * u2b;
@@ -160,8 +219,8 @@ checkfree inline fn boys_accum_2packs(ta: f32[16], tb: f32[16], acc: f32[16]&) {
         let f0sa = fma32(t2a, f1sa, eta);
         let f0sb = fma32(t2b, f1sb, etb);
 
-        let tla = if a < 20.0 { 20.0 } else { a };
-        let tlb = if b < 20.0 { 20.0 } else { b };
+        let tla = max(20.0, a);
+        let tlb = max(20.0, b);
         let isqa = rsqrt2_f32(tla); let isqb = rsqrt2_f32(tlb);
         let i2ta = 0.5 * (isqa * isqa); let i2tb = 0.5 * (isqb * isqb);
         let f0aa = boys_asymp_f0(isqa); let f0ab = boys_asymp_f0(isqb);
@@ -470,6 +529,10 @@ fn main() {
         let p1 = ((w + 1) * n_packs) / n_workers;
         var acc: f32[16] = [0.0; 16];
         var p = p0;
+        while p + 4 <= p1 {
+            boys_accum_4packs(t_pool[p & 1023], t_pool[(p + 1) & 1023], t_pool[(p + 2) & 1023], t_pool[(p + 3) & 1023], acc);
+            p += 4;
+        }
         while p + 2 <= p1 {
             boys_accum_2packs(t_pool[p & 1023], t_pool[(p + 1) & 1023], acc);
             p += 2;

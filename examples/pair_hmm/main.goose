@@ -11,12 +11,6 @@ import pair_hmm_core;
 // - `par for` multi-core batching over read–haplotype groups
 // - Exact verification against scalar `f64` reference on smoke pairs (including forced underflow)
 
-struct Col16 {
-    m: f32[16],
-    i: f32[16],
-    d: f32[16],
-}
-
 struct Bases16 {
     b: u32[16],
 }
@@ -36,96 +30,116 @@ struct ReadBase {
 
 // 2-row register-blocked 16-wide AVX-512 `f32[16]` Pair-HMM Forward sweep (1 read x 16 haplotypes).
 // Uses GATK scaling `INIT_F32 = 2^120` so normal reads stay well above `2^-93`.
+// Flat SoA `rm/ri/rd` row buffers eliminate per-column struct copies; FMA matches C intrinsics.
 checkfree fn pair_hmm_read_vs_16haps(
     rlen: i64, hlen: i64,
     read: const ReadBase[:],
     h_cols: const Bases16[:],
-    row: distinct Col16[:],
+    rm: distinct f32[:],
+    ri: distinct f32[:],
+    rd: distinct f32[:],
     out_sum: distinct f32[:],
 )
     requires rlen >= 0 && hlen >= 1
           && read.len >= rlen && h_cols.len >= hlen
-          && row.len >= hlen + 1 && out_sum.len >= 16
+          && rm.len >= (hlen + 1) * 16 && ri.len >= (hlen + 1) * 16 && rd.len >= (hlen + 1) * 16
+          && out_sum.len >= 16
 {
     // `2^120 = 1.3292279957849159e36` (exact binary32 power of two).
     let init_d: f32 = 1.3292279957849159e36 / hlen;
-    let init_col = Col16 { m: [0.0; 16], i: [0.0; 16], d: [init_d; 16] };
-    let zcol = Col16 { m: [0.0; 16], i: [0.0; 16], d: [0.0; 16] };
-    for j in 0..hlen + 1 { row[j] = init_col; }
+    simd for k in 0..(hlen + 1) * 16 {
+        rm[k] = 0.0;
+        ri[k] = 0.0;
+        rd[k] = init_d;
+    }
 
     var i: i64 = 0;
     while i + 2 <= rlen {
         let r0 = read[i];
         let r1 = read[i + 1];
-        let c0 = row[0];
-        var md_p = c0.m; var id_p = c0.i; var dd_p = c0.d;
-        row[0] = zcol;
+        var md_p: f32[16] = [0.0; 16]; var id_p: f32[16] = [0.0; 16]; var dd_p: f32[16] = [0.0; 16];
+        let rm0 = rm[0..16]; let ri0 = ri[0..16]; let rd0 = rd[0..16];
+        simd for l in 16 {
+            md_p[l] = rm0[l]; id_p[l] = ri0[l]; dd_p[l] = rd0[l];
+            rm0[l] = 0.0; ri0[l] = 0.0; rd0[l] = 0.0;
+        }
 
         var m0_l: f32[16] = [0.0; 16]; var i0_l: f32[16] = [0.0; 16]; var d0_l: f32[16] = [0.0; 16];
         var m1_l: f32[16] = [0.0; 16]; var d1_l: f32[16] = [0.0; 16];
 
+        let r0_b = r0.b; let r0_pm = r0.pm; let r0_qm = r0.qm;
+        let r0_mm = r0.mm; let r0_im = r0.im; let r0_dm = r0.dm;
+        let r0_mi = r0.mi; let r0_ii = r0.ii; let r0_md = r0.md; let r0_dd = r0.dd;
+
+        let r1_b = r1.b; let r1_pm = r1.pm; let r1_qm = r1.qm;
+        let r1_mm = r1.mm; let r1_im = r1.im; let r1_dm = r1.dm;
+        let r1_mi = r1.mi; let r1_ii = r1.ii; let r1_md = r1.md; let r1_dd = r1.dd;
+
         for j in 1..hlen + 1 {
+            let base = j * 16;
+            let rm_j = rm[base..base + 16];
+            let ri_j = ri[base..base + 16];
+            let rd_j = rd[base..base + 16];
             let hb = h_cols[j - 1];
-            let up = row[j];
-            var out_m: f32[16] = [0.0; 16];
-            var out_i: f32[16] = [0.0; 16];
-            var out_d: f32[16] = [0.0; 16];
             simd for l in 16 {
                 let hbl = hb.b[l];
-                let up_m = up.m[l]; let up_i = up.i[l]; let up_d = up.d[l];
+                let up_m = rm_j[l]; let up_i = ri_j[l]; let up_d = rd_j[l];
 
-                let pr0 = if r0.b == hbl { r0.pm } else { r0.qm };
-                let nm0 = phmm_cell_m_f32(pr0, r0.mm, r0.im, r0.dm, md_p[l], id_p[l], dd_p[l]);
-                let ni0 = phmm_cell_i_f32(r0.mi, r0.ii, up_m, up_i);
-                let nd0 = phmm_cell_d_f32(r0.md, r0.dd, m0_l[l], d0_l[l]);
+                let pr0 = if r0_b == hbl { r0_pm } else { r0_qm };
+                let nm0 = pr0 * mul_add(r0_dm, dd_p[l], mul_add(r0_im, id_p[l], r0_mm * md_p[l]));
+                let ni0 = mul_add(r0_ii, up_i, r0_mi * up_m);
+                let nd0 = mul_add(r0_dd, d0_l[l], r0_md * m0_l[l]);
 
-                let pr1 = if r1.b == hbl { r1.pm } else { r1.qm };
-                let nm1 = phmm_cell_m_f32(pr1, r1.mm, r1.im, r1.dm, m0_l[l], i0_l[l], d0_l[l]);
-                let ni1 = phmm_cell_i_f32(r1.mi, r1.ii, nm0, ni0);
-                let nd1 = phmm_cell_d_f32(r1.md, r1.dd, m1_l[l], d1_l[l]);
+                let pr1 = if r1_b == hbl { r1_pm } else { r1_qm };
+                let nm1 = pr1 * mul_add(r1_dm, d0_l[l], mul_add(r1_im, i0_l[l], r1_mm * m0_l[l]));
+                let ni1 = mul_add(r1_ii, ni0, r1_mi * nm0);
+                let nd1 = mul_add(r1_dd, d1_l[l], r1_md * m1_l[l]);
 
                 md_p[l] = up_m; id_p[l] = up_i; dd_p[l] = up_d;
                 m0_l[l] = nm0; i0_l[l] = ni0; d0_l[l] = nd0;
                 m1_l[l] = nm1; d1_l[l] = nd1;
-                out_m[l] = nm1; out_i[l] = ni1; out_d[l] = nd1;
+                rm_j[l] = nm1; ri_j[l] = ni1; rd_j[l] = nd1;
             }
-            row[j] = Col16 { m: out_m, i: out_i, d: out_d };
         }
         i += 2;
     }
 
-    // Remainder row if `rlen` is odd.
+    // Remainder row if `rlen` is odd (directly invokes verified `phmm_cell_*_f32`).
     while i < rlen {
         let r0 = read[i];
-        let c0 = row[0];
-        var md_p = c0.m; var id_p = c0.i; var dd_p = c0.d;
-        row[0] = zcol;
+        var md_p: f32[16] = [0.0; 16]; var id_p: f32[16] = [0.0; 16]; var dd_p: f32[16] = [0.0; 16];
+        let rm0 = rm[0..16]; let ri0 = ri[0..16]; let rd0 = rd[0..16];
+        simd for l in 16 {
+            md_p[l] = rm0[l]; id_p[l] = ri0[l]; dd_p[l] = rd0[l];
+            rm0[l] = 0.0; ri0[l] = 0.0; rd0[l] = 0.0;
+        }
         var m0_l: f32[16] = [0.0; 16]; var d0_l: f32[16] = [0.0; 16];
         for j in 1..hlen + 1 {
+            let base = j * 16;
+            let rm_j = rm[base..base + 16];
+            let ri_j = ri[base..base + 16];
+            let rd_j = rd[base..base + 16];
             let hb = h_cols[j - 1];
-            let up = row[j];
-            var out_m: f32[16] = [0.0; 16];
-            var out_i: f32[16] = [0.0; 16];
-            var out_d: f32[16] = [0.0; 16];
             simd for l in 16 {
-                let up_m = up.m[l]; let up_i = up.i[l]; let up_d = up.d[l];
+                let up_m = rm_j[l]; let up_i = ri_j[l]; let up_d = rd_j[l];
                 let pr0 = if r0.b == hb.b[l] { r0.pm } else { r0.qm };
                 let nm0 = phmm_cell_m_f32(pr0, r0.mm, r0.im, r0.dm, md_p[l], id_p[l], dd_p[l]);
                 let ni0 = phmm_cell_i_f32(r0.mi, r0.ii, up_m, up_i);
                 let nd0 = phmm_cell_d_f32(r0.md, r0.dd, m0_l[l], d0_l[l]);
                 md_p[l] = up_m; id_p[l] = up_i; dd_p[l] = up_d;
                 m0_l[l] = nm0; d0_l[l] = nd0;
-                out_m[l] = nm0; out_i[l] = ni0; out_d[l] = nd0;
+                rm_j[l] = nm0; ri_j[l] = ni0; rd_j[l] = nd0;
             }
-            row[j] = Col16 { m: out_m, i: out_i, d: out_d };
         }
         i += 1;
     }
 
     var acc: f32[16] = [0.0; 16];
     for j in 1..hlen + 1 {
-        let c = row[j];
-        simd for l in 16 { acc[l] += c.m[l] + c.i[l]; }
+        let base = j * 16;
+        let rm_j = rm[base..base + 16];
+        let ri_j = ri[base..base + 16];
+        simd for l in 16 { acc[l] += rm_j[l] + ri_j[l]; }
     }
     for l in 0..16 { out_sum[l] = acc[l]; }
 }
@@ -237,16 +251,17 @@ fn main() {
         mi: 0.0001, ii: 0.10, md: 0.0001, dd: 0.10,
     };
     let zhb = Bases16 { b: [0; 16] };
-    let zcol = Col16 { m: [0.0; 16], i: [0.0; 16], d: [0.0; 16] };
 
     // 1. Accuracy & underflow-fallback self-check against exact `f64` reference (lane 0 forced underflow).
     var t_rd: ReadBase[>..] = []; t_rd.resize(rlen, zrb);
     var t_hb: Bases16[>..] = []; t_hb.resize(hlen, zhb);
     fill_region_batch(0x9e3779b97f4a7c15, rlen, hlen, true, t_rd, t_hb);
 
-    var row0: Col16[>..] = []; row0.resize(hlen + 1, zcol);
+    var rm0: f32[>..] = []; rm0.resize((hlen + 1) * 16, 0.0);
+    var ri0: f32[>..] = []; ri0.resize((hlen + 1) * 16, 0.0);
+    var rd0: f32[>..] = []; rd0.resize((hlen + 1) * 16, 0.0);
     var acc0: f32[>..] = []; acc0.resize(16, 0.0);
-    pair_hmm_read_vs_16haps(rlen, hlen, t_rd, t_hb, row0, acc0);
+    pair_hmm_read_vs_16haps(rlen, hlen, t_rd, t_hb, rm0, ri0, rd0, acc0);
 
     var rm64_0: f64[>..] = []; rm64_0.resize(hlen + 1, 0.0);
     var ri64_0: f64[>..] = []; ri64_0.resize(hlen + 1, 0.0);
@@ -283,14 +298,18 @@ fn main() {
 
     var out_ll: f64[>..] = []; out_ll.resize(n_pairs, 0.0);
     var fb_cnt: i64[>..] = []; fb_cnt.resize(n_workers, 0);
-    var w_row: Col16[>..] = []; w_row.resize(n_workers * (hlen + 1), zcol);
+    var w_rm: f32[>..] = []; w_rm.resize(n_workers * (hlen + 1) * 16, 0.0);
+    var w_ri: f32[>..] = []; w_ri.resize(n_workers * (hlen + 1) * 16, 0.0);
+    var w_rd: f32[>..] = []; w_rd.resize(n_workers * (hlen + 1) * 16, 0.0);
     var w_rm64: f64[>..] = []; w_rm64.resize(n_workers * (hlen + 1), 0.0);
     var w_ri64: f64[>..] = []; w_ri64.resize(n_workers * (hlen + 1), 0.0);
     var w_rd64: f64[>..] = []; w_rd64.resize(n_workers * (hlen + 1), 0.0);
 
     let t0 = clock_ns();
     par for w in 0..n_workers {
-        let row = w_row.chunk(w, n_workers);
+        let rm = w_rm.chunk(w, n_workers);
+        let ri = w_ri.chunk(w, n_workers);
+        let rd = w_rd.chunk(w, n_workers);
         let rm64 = w_rm64.chunk(w, n_workers);
         let ri64 = w_ri64.chunk(w, n_workers);
         let rd64 = w_rd64.chunk(w, n_workers);
@@ -301,14 +320,14 @@ fn main() {
         var acc: f32[16] = [0.0; 16];
         for bi in 0..b_per_w {
             let pb = (b0 + bi) % pool_batches;
-            let rd = p_rd[pb * rlen..(pb + 1) * rlen];
+            let rdb = p_rd[pb * rlen..(pb + 1) * rlen];
             let hb = p_hb[pb * hlen..(pb + 1) * hlen];
-            pair_hmm_read_vs_16haps(rlen, hlen, rd, hb, row, acc);
+            pair_hmm_read_vs_16haps(rlen, hlen, rdb, hb, rm, ri, rd, acc);
             let doff = bi * 16;
             for l in 0..16 {
                 if phmm_needs_f64(acc[l]) {
                     fbs += 1;
-                    dst_w[doff + l] = pair_hmm_lane_f64(l, rlen, hlen, rd, hb, rm64, ri64, rd64);
+                    dst_w[doff + l] = pair_hmm_lane_f64(l, rlen, hlen, rdb, hb, rm64, ri64, rd64);
                 } else {
                     dst_w[doff + l] = log10(acc[l] as f64) - log10_init32;
                 }

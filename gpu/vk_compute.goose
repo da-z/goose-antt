@@ -1,7 +1,7 @@
 // Goose headless Vulkan 1.4 compute wrapper (audited FFI boundary).
 //
 // Lets Goose programs dispatch `embed_shader("comp", ...)` SPIR-V compute
-// shaders directly on the discrete GPU (RTX 5080) with zero windows/UI.
+// shaders directly on any Vulkan-capable GPU (AMD, NVIDIA, Intel) with zero windows/UI.
 
 extern fn vk_init() -> i64 = "goose_vk_init";
 extern fn vk_print_device() = "goose_vk_print_device";

@@ -57,7 +57,7 @@ Only the **last** field of an ordinary `struct` may be resizable, and array elem
 - **Overhead threshold**: Warm fork+join is ~1 to 3 µs; use `par for` when single-threaded work is at least ~1 ms. Nested `par for` runs sequentially (`gs_inpar` guard). Combine `par for` outside with `simd for` inside over disjoint chunks (`let row = out.chunk(j, h); simd for i in w { ... }`).
 - **Stackless 4096-byte limit**: `par for` iterations have no data stack. Growable locals (`T[>..]`), `format`, and fixed locals or by-value binders exceeding **4096 bytes** are rejected. Pre-allocate per-worker scratch buffers outside `par for` and hand each worker `buf.chunk(w, n_workers)`.
 - **Disjoint writes and `distinct`**: Each iteration may write only `for &x`, `a[i]`, `a.chunk(i, n)`, or `a.chunk_at(bounds, i)`. When reading one slice at arbitrary indices (`src[i - 1]`) while writing another of the same element type, mark the output parameter `distinct` (e.g., `out: distinct f32[:]`). Globals are read-only in `par for`; pass mutable buffers as parameters or use `root struct` fields (each field is an independent root).
-- **Deterministic reductions**: Integer `var` reductions (`+=`, `-=`, `*=`, `&=`, `|=`, `^=`, `++`, `--`, `min`, `max`) work automatically. Float reductions require `reduce var total = 0.0;` and use a fixed 256-block × 16-lane tree so results are bit-identical across thread counts and SIMD widths.
+- **Deterministic SIMD reductions**: Sums, minimums, maximums, and counts in `simd for` run in SIMD lanes where faster. Integer `var` reductions (`+=`, `-=`, `*=`, `&=`, `|=`, `^=`, `++`, `--`, `min`, `max`) work automatically; float reductions require `reduce var total = 0.0;` and use a fixed 256-block × 16-lane tree so results are bit-identical across thread counts and SIMD widths.
 
 ### 3. Working SoA idiom (available today)
 
@@ -87,10 +87,10 @@ Each `root struct` field gets its own data stack (with page-offset bases to prev
 
 - **`checkfree fn`**: Compile error if any bounds check or callee `requires` check survives BCE transitively.
 - **`abortfree fn`**: Compile error if any runtime abort (bounds, div/mod-by-0, `i64.min / -1`, limited-array overflow, empty pop, failing assert, narrow relative-ref store, `resume`, untimed `qget`) remains.
-- **`requires` / `ensures`**: Integer-comparison conjunctions (`&&` only, `.len` allowed). `ensures` is proved statically at zero runtime cost and propagates across calls; `requires` is elided when all callers prove it.
-- **Index types (`u32 in global_arr`)**: For global non-shrinking `T[>..]` or `T[N]` (or global `root struct` fields), convert once with checked `x as (u32 in nodes)` (`as!` forbidden); all later `nodes[id]` accesses are check-free. Use `u32 in? nodes` (`null` = `u32.max`) for optional indices or `dictionary` values.
+- **`requires` / `ensures` & provably-failing checks**: Integer-comparison conjunctions (`&&` only, `.len` allowed). `ensures` is proved statically at zero runtime cost and propagates across calls; `requires` is elided when all callers prove it (stdlib functions declare `requires` so bad calls fail at compile time). Checks that can only fail (e.g., `xs[xs.len]`) are compile errors.
+- **Index types (`u32 in global_arr`)**: For global non-shrinking `T[>..]` or `T[N]` (or global `root struct` fields), convert once with checked `x as (u32 in nodes)` (`as!` forbidden); all later `nodes[id]` accesses are check-free. Use `u32 in? nodes` (`null` = `u32.max`) for optional indices or `dictionary` values. (See `design/local_index_types.html` for non-global array index-type design notes.)
 - **Hoist assertions and avoid BCE killers**: Hoist one `assert(a.len == n && b.len == n);` above a hot loop. Do not index directly with values loaded from mutable arrays/structs (`dist[q[i]]`) without index types or a guarded local. Move `push`/`resize` out of read/write loops so the compiler hoists slice `(ptr, len)` into registers.
-- **Diagnostics**: `goose check --claims`, `--claims-json`, `--claims-since before.json`, `--bce-lines`, `--stats`.
+- **Diagnostics & regression diffs**: `goose check --claims`, `--claims-json`, `--claims-since before.json` (lists lost BCE proofs, new abort paths, new effects, and changed contracts, traced to the introducing function), `--bce-lines`, `--stats`.
 
 ### 5. Compiler-recognized loop & layout idioms
 

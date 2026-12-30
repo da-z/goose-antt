@@ -95,6 +95,32 @@ fn init_fft_tables(n: i64, bitrev: i64[:], tw_re: f32[:], tw_im: f32[:]) {
     }
 }
 
+// AVX-512 SIMD radix-2 butterfly helper (`checkfree` direct writes)
+checkfree inline fn fft_butterfly_simd(
+    lo_re: distinct f32[:], lo_im: distinct f32[:],
+    hi_re: distinct f32[:], hi_im: distinct f32[:],
+    tw_re: const f32[:], tw_im: const f32[:],
+    hlen: i64, step: i64, sign: f32,
+) {
+    if hlen <= 0 || tw_re.len < 256 || tw_im.len < 256 { return; }
+    if lo_re.len < hlen || lo_im.len < hlen || hi_re.len < hlen || hi_im.len < hlen { return; }
+    simd for j in 0..hlen {
+        let tw_idx = (j * step) & 255;
+        let wr = tw_re[tw_idx];
+        let wi = tw_im[tw_idx] * sign;
+        let u_re = lo_re[j];
+        let u_im = lo_im[j];
+        let v_re = hi_re[j];
+        let v_im = hi_im[j];
+        let tr = mul_add(wr, v_re, -(wi * v_im));
+        let ti = mul_add(wr, v_im, wi * v_re);
+        lo_re[j] = u_re + tr;
+        lo_im[j] = u_im + ti;
+        hi_re[j] = u_re - tr;
+        hi_im[j] = u_im - ti;
+    }
+}
+
 // 1D in-place radix-2 FFT on rows [r0..r1) of an n x n split-complex image
 fn fft_rows_chunk(
     re_out: distinct f32[:],
@@ -112,6 +138,10 @@ fn fft_rows_chunk(
 ) {
     let sign: f32 = if inv { -1.0 } else { 1.0 };
     let half = n / 2;
+    var tmp_lo_re: f32[256] = [0.0; 256];
+    var tmp_lo_im: f32[256] = [0.0; 256];
+    var tmp_hi_re: f32[256] = [0.0; 256];
+    var tmp_hi_im: f32[256] = [0.0; 256];
     for r in 0..n_rows {
         let src_row = (r0 + r) * n;
         let dst_row = r * n;
@@ -129,27 +159,52 @@ fn fft_rows_chunk(
             let hlen = len / 2;
             let step = half / hlen;
             var base: i64 = 0;
-            while base < n {
-                let lo_re = row_re[base..base + hlen];
-                let lo_im = row_im[base..base + hlen];
-                let hi_re = row_re[base + hlen..base + len];
-                let hi_im = row_im[base + hlen..base + len];
-                for j in 0..hlen {
-                    let tw_idx = j * step;
-                    let wr = tw_re[tw_idx];
-                    let wi = tw_im[tw_idx] * sign;
-                    let u_re = lo_re[j];
-                    let u_im = lo_im[j];
-                    let v_re = hi_re[j];
-                    let v_im = hi_im[j];
-                    let tr = wr * v_re - wi * v_im;
-                    let ti = wr * v_im + wi * v_re;
-                    lo_re[j] = u_re + tr;
-                    lo_im[j] = u_im + ti;
-                    hi_re[j] = u_re - tr;
-                    hi_im[j] = u_im - ti;
+            if hlen >= 16 && hlen <= 256 && half == 256 {
+                while base < n {
+                    let lo_re = row_re[base..base + hlen];
+                    let lo_im = row_im[base..base + hlen];
+                    let hi_re = row_re[base + hlen..base + len];
+                    let hi_im = row_im[base + hlen..base + len];
+                    simd for j in 0..hlen {
+                        tmp_lo_re[j] = lo_re[j]; tmp_lo_im[j] = lo_im[j];
+                        tmp_hi_re[j] = hi_re[j]; tmp_hi_im[j] = hi_im[j];
+                    }
+                    fft_butterfly_simd(
+                        tmp_lo_re[0..hlen], tmp_lo_im[0..hlen],
+                        tmp_hi_re[0..hlen], tmp_hi_im[0..hlen],
+                        tw_re, tw_im, hlen, step, sign,
+                    );
+                    simd for j in 0..hlen {
+                        lo_re[j] = tmp_lo_re[j]; lo_im[j] = tmp_lo_im[j];
+                    }
+                    simd for j in 0..hlen {
+                        hi_re[j] = tmp_hi_re[j]; hi_im[j] = tmp_hi_im[j];
+                    }
+                    base += len;
                 }
-                base += len;
+            } else {
+                while base < n {
+                    let lo_re = row_re[base..base + hlen];
+                    let lo_im = row_im[base..base + hlen];
+                    let hi_re = row_re[base + hlen..base + len];
+                    let hi_im = row_im[base + hlen..base + len];
+                    for j in 0..hlen {
+                        let tw_idx = j * step;
+                        let wr = tw_re[tw_idx];
+                        let wi = tw_im[tw_idx] * sign;
+                        let u_re = lo_re[j];
+                        let u_im = lo_im[j];
+                        let v_re = hi_re[j];
+                        let v_im = hi_im[j];
+                        let tr = mul_add(wr, v_re, -(wi * v_im));
+                        let ti = mul_add(wr, v_im, wi * v_re);
+                        lo_re[j] = u_re + tr;
+                        lo_im[j] = u_im + ti;
+                        hi_re[j] = u_re - tr;
+                        hi_im[j] = u_im - ti;
+                    }
+                    base += len;
+                }
             }
             len <<= 1;
         }

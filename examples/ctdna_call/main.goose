@@ -30,24 +30,26 @@ inline fn fma32(a: f32, b: f32, c: f32) -> f32 {
     return mul_add(a, b, c);
 }
 
-// 0-division IEEE 754 bit-cast natural logarithm (~2e-6 rel err on x > 0).
+// Branchless 0-division IEEE 754 bit-cast natural logarithm (Estrin+FMA, ~4e-7 rel err).
 checkfree inline fn log_fast_f32(x: f32) -> f32 {
     let bx = binary::bits_of_f32(x);
-    let e = ((bx >> 23) as! i32) - 127;
-    let m = binary::f32_of_bits((bx & 0x007fffff) | 0x3f800000); // m in [1, 2)
-    // Shift to [sqrt(2)/2, sqrt(2)] for tight minimax convergence
-    let hi = m > 1.41421356;
-    let mf = if hi { m * 0.5 } else { m };
-    let ef = if hi { (e + 1) as f32 } else { e as f32 };
-    let u = mf - 1.0;
-    // Degree-6 Horner for ln(1 + u) on [-0.293, 0.414]
-    let p = fma32(u, fma32(u, fma32(u, fma32(u, fma32(u, -0.16666667, 0.2), -0.25), 0.33333334), -0.5), 1.0);
-    return fma32(ef, 0.6931471805599453, u * p);
+    let adj = bx + 0x004afb0d;
+    let e = ((adj >> 23) as! i32) - 127;
+    let ef: f32 = e;
+    let m = binary::f32_of_bits((adj & 0x007fffff) + 0x3f3504f3);
+    let u = m - 1.0;
+    let u2 = u * u;
+    let u4 = u2 * u2;
+    let p01 = fma32(-0.5000173, u, 1.0);
+    let p23 = fma32(-0.24893081, u, 0.3331503);
+    let p45 = fma32(-0.18783911, u, 0.20499648);
+    let poly = fma32(fma32(0.11968722, u2, p45), u4, fma32(p23, u2, p01));
+    return fma32(ef, 0.6931472, u * poly);
 }
 
 // Zero-libm branchless `exp(-x)` for x >= 0 (IEEE magic-add 12582912.0 + degree-4 FMA).
 checkfree inline fn exp_neg_f32(x: f32) -> f32 {
-    let xc = if x > 88.0 { 88.0 } else { x };
+    let xc = min(88.0, x);
     let z = xc * 1.4426950408889634;
     let magic = z + 12582912.0;
     let kf = magic - 12582912.0;
@@ -71,22 +73,24 @@ checkfree inline fn lgamma_fast_f32(x: f32) -> f32 {
 
 // Stabilized 2-way log-sum-exp: max(a, b) + ln(1 + exp(min - max)).
 checkfree inline fn lse2_fast_f32(a: f32, b: f32) -> f32 {
-    let m = if a > b { a } else { b };
-    let d = if a > b { a - b } else { b - a };
+    let m = max(a, b);
+    let d = abs(a - b);
     let e = exp_neg_f32(d);
     return m + log_fast_f32(1.0 + e);
 }
 
 // Cancellation-free Beta-Binomial log-likelihood difference `ll(p) - ll(err)`:
-// Analytically cancels O(N ln N) terms between alt and null hypotheses before
-// f32 subtraction, keeping ref_max_rel < 2e-4 even at 8,000x cfDNA depth.
+// Pre-hoists inv_rb0, inv_b0 and uses 4-way Montgomery batch inversion for
+// {k+a+2, a+2, rb, b} -> 1 single vdivps per VAF point instead of 6!
 checkfree inline fn bb_dll_f32(
     k: f32,
     r_ref: f32,
     p: f32,
     tau: f32,
     b0: f32,
-    rb0: f32,
+    inv_b0: f32,
+    inv_rb0: f32,
+    inv_diff0: f32,
     log_rb0_over_b0: f32,
     k_null: f32,
 ) -> f32 {
@@ -94,10 +98,27 @@ checkfree inline fn bb_dll_f32(
     let b = (1.0 - p) * tau;
     let rb = r_ref + b;
     let db = b - b0;
-    let k_part = (lgamma_fast_f32(k + a) - lgamma_fast_f32(a)) - k_null;
-    let r_part = fma32(rb - 0.5, log_fast_f32(rb / rb0),
-                 fma32(-(b - 0.5), log_fast_f32(b / b0), db * log_rb0_over_b0))
-                 + 0.083333336 * ((1.0 / rb - 1.0 / rb0) - (1.0 / b - 1.0 / b0));
+    let ka = k + a;
+    let x1 = ka + 2.0;
+    let x2 = a + 2.0;
+
+    // 4-way Montgomery batch inversion for {x1, x2, rb, b} -> 1 vdivps!
+    let p12 = x1 * x2;
+    let p34 = rb * b;
+    let inv_all = 1.0 / (p12 * p34);
+    let inv_12 = p34 * inv_all;
+    let inv_34 = p12 * inv_all;
+    let inv_x1 = x2 * inv_12;
+    let inv_x2 = x1 * inv_12;
+    let inv_rb = b * inv_34;
+    let inv_b = rb * inv_34;
+
+    let lg_ka = fma32(x1 - 0.5, log_fast_f32(x1), -x1 + 0.91893853) + 0.083333336 * inv_x1 - log_fast_f32(ka * (ka + 1.0));
+    let lg_a  = fma32(x2 - 0.5, log_fast_f32(x2), -x2 + 0.91893853) + 0.083333336 * inv_x2 - log_fast_f32(a * (a + 1.0));
+    let k_part = (lg_ka - lg_a) - k_null;
+    let r_part = fma32(rb - 0.5, log_fast_f32(rb * inv_rb0),
+                 fma32(-(b - 0.5), log_fast_f32(b * inv_b0), db * log_rb0_over_b0))
+                 + 0.083333336 * ((inv_rb - inv_b) - inv_diff0);
     return k_part + r_part;
 }
 
@@ -107,19 +128,23 @@ checkfree inline fn eval_locus_lod(depth: f32, alt: f32, err: f32, conc: f32) ->
     let a0 = err * conc;
     let b0 = (1.0 - err) * conc;
     let rb0 = r_ref + b0;
-    let log_rb0_over_b0 = log_fast_f32(rb0 / b0);
+    let inv_rb0_b0 = 1.0 / (rb0 * b0);
+    let inv_rb0 = b0 * inv_rb0_b0;
+    let inv_b0 = rb0 * inv_rb0_b0;
+    let inv_diff0 = inv_rb0 - inv_b0;
+    let log_rb0_over_b0 = log_fast_f32(rb0 * inv_b0);
     let k_null = lgamma_fast_f32(alt + a0) - lgamma_fast_f32(a0);
     let one_m_2e = 1.0 - 2.0 * err;
 
     // 8-point clinical ctDNA VAF grid: 0.05%, 0.1%, 0.25%, 0.5%, 1%, 2.5%, 5%, 10%
-    let d0 = bb_dll_f32(alt, r_ref, fma32(0.0005, one_m_2e, err), conc, b0, rb0, log_rb0_over_b0, k_null);
-    let d1 = bb_dll_f32(alt, r_ref, fma32(0.0010, one_m_2e, err), conc, b0, rb0, log_rb0_over_b0, k_null);
-    let d2 = bb_dll_f32(alt, r_ref, fma32(0.0025, one_m_2e, err), conc, b0, rb0, log_rb0_over_b0, k_null);
-    let d3 = bb_dll_f32(alt, r_ref, fma32(0.0050, one_m_2e, err), conc, b0, rb0, log_rb0_over_b0, k_null);
-    let d4 = bb_dll_f32(alt, r_ref, fma32(0.0100, one_m_2e, err), conc, b0, rb0, log_rb0_over_b0, k_null);
-    let d5 = bb_dll_f32(alt, r_ref, fma32(0.0250, one_m_2e, err), conc, b0, rb0, log_rb0_over_b0, k_null);
-    let d6 = bb_dll_f32(alt, r_ref, fma32(0.0500, one_m_2e, err), conc, b0, rb0, log_rb0_over_b0, k_null);
-    let d7 = bb_dll_f32(alt, r_ref, fma32(0.1000, one_m_2e, err), conc, b0, rb0, log_rb0_over_b0, k_null);
+    let d0 = bb_dll_f32(alt, r_ref, fma32(0.0005, one_m_2e, err), conc, b0, inv_b0, inv_rb0, inv_diff0, log_rb0_over_b0, k_null);
+    let d1 = bb_dll_f32(alt, r_ref, fma32(0.0010, one_m_2e, err), conc, b0, inv_b0, inv_rb0, inv_diff0, log_rb0_over_b0, k_null);
+    let d2 = bb_dll_f32(alt, r_ref, fma32(0.0025, one_m_2e, err), conc, b0, inv_b0, inv_rb0, inv_diff0, log_rb0_over_b0, k_null);
+    let d3 = bb_dll_f32(alt, r_ref, fma32(0.0050, one_m_2e, err), conc, b0, inv_b0, inv_rb0, inv_diff0, log_rb0_over_b0, k_null);
+    let d4 = bb_dll_f32(alt, r_ref, fma32(0.0100, one_m_2e, err), conc, b0, inv_b0, inv_rb0, inv_diff0, log_rb0_over_b0, k_null);
+    let d5 = bb_dll_f32(alt, r_ref, fma32(0.0250, one_m_2e, err), conc, b0, inv_b0, inv_rb0, inv_diff0, log_rb0_over_b0, k_null);
+    let d6 = bb_dll_f32(alt, r_ref, fma32(0.0500, one_m_2e, err), conc, b0, inv_b0, inv_rb0, inv_diff0, log_rb0_over_b0, k_null);
+    let d7 = bb_dll_f32(alt, r_ref, fma32(0.1000, one_m_2e, err), conc, b0, inv_b0, inv_rb0, inv_diff0, log_rb0_over_b0, k_null);
 
     // Balanced binary-tree stabilized log-sum-exp marginalization (- ln(8) uniform prior)
     let m01 = lse2_fast_f32(d0, d1);
