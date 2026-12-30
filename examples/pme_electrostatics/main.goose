@@ -248,8 +248,22 @@ fn main() {
 
     // 2. Multi-core `par for` throughput benchmark over 33.55M biomolecular PME+LJ pairs.
     let bench = args().len > 1 && args()[1] == "--bench";
-    let n_workers: i64 = 16;
     let n_packs: i64 = if bench { 2097152 } else { 16384 };
+    var hw: i64 = hardware_threads();
+    var tbuf: u8[>..] = [];
+    if env("GOOSE_THREADS", tbuf) && tbuf.len > 0 {
+        var v: i64 = 0; var ok = true;
+        for i in 0..tbuf.len {
+            let ch = tbuf[i];
+            if ch >= 48 && ch <= 57 { v = v * 10 + (ch - 48); } else { ok = false; }
+        }
+        if ok && v >= 1 { hw = v; }
+    }
+    let cap = min(hw, 16);
+    var n_workers: i64 = 1;
+    while n_workers * 2 <= cap && (n_packs % (n_workers * 2)) == 0 {
+        n_workers *= 2;
+    }
     let n_pairs = n_packs * 16;
     let pool_packs: i64 = 1024;
 

@@ -520,28 +520,34 @@ fn rebuild_clusters(
 // Refresh ONLY the shifted boundary ghost slice `gpack[n_jpacks .. total_gpacks - 1]`
 // (real packs `gpack[0 .. n_jpacks - 1]` are already updated inside `reduce_kick_and_drift`!).
 fn refresh_ghosts(
-    n_jpacks: i64, total_gpacks: i64, use_par: bool,
+    n_jpacks: i64, total_gpacks: i64, n_workers: i64,
     pack_pos: const Pack3[:], pack_cnt: const i64[:],
     g_real: const i64[:], g_sx: const f32[:], g_sy: const f32[:], g_sz: const f32[:],
     gpack: distinct GPack16[:],
 ) {
     let n_ghosts = total_gpacks - n_jpacks;
     if n_ghosts <= 0 { return; }
-    if use_par {
+    if n_workers > 1 {
         let g_dst = gpack[n_jpacks..total_gpacks];
-        par for gi in 0..n_ghosts {
-            let gp = n_jpacks + gi;
-            let rp = g_real[gp];
-            let sx = g_sx[gp]; let sy = g_sy[gp]; let sz = g_sz[gp];
-            let src = pack_pos[rp];
-            let cnt = pack_cnt[rp];
-            var ox: f32[16] = [10000.0; 16]; var oy: f32[16] = [10000.0; 16]; var oz: f32[16] = [10000.0; 16];
-            for l in 0..cnt {
-                let vx = src.x[l] + sx; let vy = src.y[l] + sy; let vz = src.z[l] + sz;
-                ox[l] = vx; oy[l] = vy; oz[l] = vz;
-                ox[l + 8] = vx; oy[l + 8] = vy; oz[l + 8] = vz;
+        let base_sz = n_ghosts / n_workers;
+        let rem = n_ghosts % n_workers;
+        par for w in 0..n_workers {
+            let gd = g_dst.chunk(w, n_workers);
+            let gi0 = w * base_sz + min(w, rem);
+            for li in 0..gd.len {
+                let gp = n_jpacks + gi0 + li;
+                let rp = g_real[gp];
+                let sx = g_sx[gp]; let sy = g_sy[gp]; let sz = g_sz[gp];
+                let src = pack_pos[rp];
+                let cnt = pack_cnt[rp];
+                var ox: f32[16] = [10000.0; 16]; var oy: f32[16] = [10000.0; 16]; var oz: f32[16] = [10000.0; 16];
+                for l in 0..cnt {
+                    let vx = src.x[l] + sx; let vy = src.y[l] + sy; let vz = src.z[l] + sz;
+                    ox[l] = vx; oy[l] = vy; oz[l] = vz;
+                    ox[l + 8] = vx; oy[l + 8] = vy; oz[l + 8] = vz;
+                }
+                gd[li] = GPack16 { x: ox, y: oy, z: oz };
             }
-            g_dst[gi] = GPack16 { x: ox, y: oy, z: oz };
         }
     } else {
         for gp in n_jpacks..total_gpacks {
@@ -728,18 +734,18 @@ fn compute_forces_4x16(
     }
 }
 
-// Fused parallel force merge (O(1) 2-way slab+halo merge when `use_slabs`)
-// + verified `verlet_kick16` + verified `verlet_drift16` + real `gpack` sync + max displacement!
-fn reduce_kick_and_drift(
-    n_jpacks: i64, use_slabs: bool, n_slabs: i64, n_workers: i64,
+// Range helper for `reduce_kick_and_drift` (shared by 1T serial fast path and coarse MT worker chunks).
+fn reduce_kick_and_drift_range(
+    p0: i64, p1: i64, f_stride: i64,
+    use_slabs: bool, n_slabs: i64, n_workers: i64,
     dt: f32, half_dt: f32, do_kick: bool, do_drift: bool,
     p_slab: const i64[:], slab_p0: const i64[:], slab_p1: const i64[:],
     w_force: const Pack3[:], pack_ref: const Pack3[:], pack_cnt: const i64[:],
     pack_pos: distinct Pack3[:], pack_vel: distinct Pack3[:], pack_f0: distinct Pack3[:],
     gpack_real: distinct GPack16[:], pack_max_d2: distinct f32[:],
 ) {
-    let f_stride = if use_slabs { w_force.len / n_slabs } else { n_jpacks };
-    par for p in 0..n_jpacks {
+    for p in p0..p1 {
+        let lp = p - p0;
         var fx: f32[8] = [0.0; 8]; var fy: f32[8] = [0.0; 8]; var fz: f32[8] = [0.0; 8];
         if use_slabs {
             let s = p_slab[p];
@@ -759,10 +765,10 @@ fn reduce_kick_and_drift(
                 simd for l in 8 { fx[l] += wf.x[l]; fy[l] += wf.y[l]; fz[l] += wf.z[l]; }
             }
         }
-        let vel = pack_vel[p];
+        let vel = pack_vel[lp];
         var nvx = vel.x; var nvy = vel.y; var nvz = vel.z;
         if do_kick {
-            let f0 = pack_f0[p];
+            let f0 = pack_f0[lp];
             if p == 0 {
                 var vx16: f32[16] = [0.0; 16]; var vy16: f32[16] = [0.0; 16]; var vz16: f32[16] = [0.0; 16];
                 var f0x16: f32[16] = [0.0; 16]; var f0y16: f32[16] = [0.0; 16]; var f0z16: f32[16] = [0.0; 16];
@@ -783,12 +789,12 @@ fn reduce_kick_and_drift(
                     nvz[l] = fma32(half_dt, f0.z[l] + fz[l], vel.z[l]);
                 }
             }
-            pack_vel[p] = Pack3 { x: nvx, y: nvy, z: nvz };
+            pack_vel[lp] = Pack3 { x: nvx, y: nvy, z: nvz };
         }
-        pack_f0[p] = Pack3 { x: fx, y: fy, z: fz };
+        pack_f0[lp] = Pack3 { x: fx, y: fy, z: fz };
         var md2: f32 = 0.0;
         if do_drift {
-            let pos = pack_pos[p];
+            let pos = pack_pos[lp];
             let rf = pack_ref[p];
             var ox: f32[8] = [0.0; 8]; var oy: f32[8] = [0.0; 8]; var oz: f32[8] = [0.0; 8];
             var d2v: f32[8] = [0.0; 8];
@@ -829,10 +835,47 @@ fn reduce_kick_and_drift(
                 ox[l] = -10000.0; oy[l] = -10000.0; oz[l] = -10000.0;
             }
             for l in 0..cnt { if d2v[l] > md2 { md2 = d2v[l]; } }
-            pack_pos[p] = Pack3 { x: ox, y: oy, z: oz };
-            gpack_real[p] = GPack16 { x: jx, y: jy, z: jz };
+            pack_pos[lp] = Pack3 { x: ox, y: oy, z: oz };
+            gpack_real[lp] = GPack16 { x: jx, y: jy, z: jz };
         }
-        pack_max_d2[p] = md2;
+        pack_max_d2[lp] = md2;
+    }
+}
+
+// Fused parallel force merge (O(1) 2-way slab+halo merge when `use_slabs`)
+// + verified `verlet_kick16` + verified `verlet_drift16` + real `gpack` sync + max displacement!
+fn reduce_kick_and_drift(
+    n_jpacks: i64, use_slabs: bool, n_slabs: i64, n_workers: i64,
+    dt: f32, half_dt: f32, do_kick: bool, do_drift: bool,
+    p_slab: const i64[:], slab_p0: const i64[:], slab_p1: const i64[:],
+    w_force: const Pack3[:], pack_ref: const Pack3[:], pack_cnt: const i64[:],
+    pack_pos: distinct Pack3[:], pack_vel: distinct Pack3[:], pack_f0: distinct Pack3[:],
+    gpack_real: distinct GPack16[:], pack_max_d2: distinct f32[:],
+) {
+    let f_stride = if use_slabs { w_force.len / n_slabs } else { n_jpacks };
+    if n_workers <= 1 {
+        reduce_kick_and_drift_range(
+            0, n_jpacks, f_stride, use_slabs, n_slabs, n_workers, dt, half_dt, do_kick, do_drift,
+            p_slab, slab_p0, slab_p1, w_force, pack_ref, pack_cnt,
+            pack_pos, pack_vel, pack_f0, gpack_real, pack_max_d2,
+        );
+        return;
+    }
+    par for w in 0..n_workers {
+        let pp = pack_pos.chunk(w, n_workers);
+        let pv = pack_vel.chunk(w, n_workers);
+        let pf = pack_f0.chunk(w, n_workers);
+        let gr = gpack_real.chunk(w, n_workers);
+        let md = pack_max_d2.chunk(w, n_workers);
+        let rem = n_jpacks % n_workers;
+        let base_sz = n_jpacks / n_workers;
+        let p0 = w * base_sz + min(w, rem);
+        let p1 = p0 + pp.len;
+        reduce_kick_and_drift_range(
+            p0, p1, f_stride, use_slabs, n_slabs, n_workers, dt, half_dt, do_kick, do_drift,
+            p_slab, slab_p0, slab_p1, w_force, pack_ref, pack_cnt,
+            pp, pv, pf, gr, md,
+        );
     }
 }
 
@@ -1090,7 +1133,7 @@ fn main() {
             size_w_force(n_jpacks, use_slabs, n_slabs, n_workers, slab_p0, slab_p1, w_force);
             pack_max_d2.resize(n_jpacks, 0.0);
         } else {
-            refresh_ghosts(n_jpacks, total_gpacks, par_refresh, pack_pos, pack_cnt, g_real, g_sx, g_sy, g_sz, gpack);
+            refresh_ghosts(n_jpacks, total_gpacks, if par_refresh { n_workers } else { 1 }, pack_pos, pack_cnt, g_real, g_sx, g_sy, g_sz, gpack);
         }
         compute_forces_4x16(
             n_jpacks, use_slabs, n_slabs, n_workers, p_slab, slab_p0, slab_p1,

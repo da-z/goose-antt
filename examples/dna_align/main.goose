@@ -382,11 +382,29 @@ fn verify_dna_kernels(
     }
 }
 
+fn detect_workers(div_by: i64) -> i64 {
+    var hw: i64 = hardware_threads();
+    var buf: u8[>..] = [];
+    if env("GOOSE_THREADS", buf) && buf.len > 0 {
+        var v: i64 = 0;
+        var ok = true;
+        for i in 0..buf.len {
+            let ch = buf[i];
+            if ch >= 48 && ch <= 57 { v = v * 10 + (ch - 48); } else { ok = false; }
+        }
+        if ok && v >= 1 { hw = v; }
+    }
+    let cap = min(hw, 16);
+    var nw: i64 = 1;
+    while nw * 2 <= cap && (div_by % (nw * 2)) == 0 { nw *= 2; }
+    nw
+}
+
 fn main() {
     let bench = args().len > 1 && args()[1] == "--bench";
     let read_len: i64 = if bench { 256 } else { 64 };
-    let n_workers: i64 = 16;
     let n_batches: i64 = if bench { 2048 } else { 16 }; // 131,072 pairs in bench
+    let n_workers: i64 = detect_workers(n_batches);
     let n_reads: i64 = n_batches * 64;
     let n_mp: i64 = min(4096, n_reads / 8);
     let n_words: i64 = read_len / 64;

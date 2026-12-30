@@ -49,54 +49,54 @@
   <rect class="bar-pos" x="354" y="100" width="333" height="14" rx="1.5"/>
   <text class="val" x="695" y="111">+128%</text>
   <text class="dim" x="743" y="111">224.1 M photons/s</text>
-  <text class="lbl" x="210" y="147" text-anchor="end">protein_evo</text>
-  <rect class="bar-pos" x="354" y="136" width="173" height="14" rx="1.5"/>
-  <text class="val" x="535" y="147">+67%</text>
-  <text class="dim" x="583" y="147">259.3 G tri-mac/s</text>
-  <text class="lbl" x="210" y="183" text-anchor="end">3D seismic elastic FDTD</text>
-  <rect class="bar-pos" x="354" y="172" width="155" height="14" rx="1.5"/>
-  <text class="val" x="517" y="183">+60%</text>
-  <text class="dim" x="565" y="183">4.2 G cell-steps/s</text>
-  <text class="lbl" x="210" y="219" text-anchor="end">Li-ion battery SPMe</text>
-  <rect class="bar-pos" x="354" y="208" width="149" height="14" rx="1.5"/>
-  <text class="val" x="511" y="219">+57%</text>
-  <text class="dim" x="559" y="219">225.7 G shell-steps/s</text>
-  <text class="lbl" x="210" y="255" text-anchor="end">Fusion Boris PIC plasma</text>
-  <rect class="bar-pos" x="354" y="244" width="142" height="14" rx="1.5"/>
-  <text class="val" x="504" y="255">+55%</text>
-  <text class="dim" x="552" y="255">11.4 G p-steps/s</text>
-  <text class="lbl" x="210" y="291" text-anchor="end">Smith-Waterman (u8[64])</text>
-  <rect class="bar-pos" x="354" y="280" width="106" height="14" rx="1.5"/>
-  <text class="val" x="468" y="291">+41%</text>
-  <text class="dim" x="516" y="291">932.7 GCUPS</text>
-  <text class="lbl" x="210" y="327" text-anchor="end">cryo_em</text>
-  <rect class="bar-pos" x="354" y="316" width="97" height="14" rx="1.5"/>
-  <text class="val" x="459" y="327">+38%</text>
-  <text class="dim" x="507" y="327">271.8 G cmp/s</text>
-  <text class="lbl" x="210" y="363" text-anchor="end">DFT PBE exchange-corr.</text>
-  <rect class="bar-pos" x="354" y="352" width="95" height="14" rx="1.5"/>
-  <text class="val" x="457" y="363">+37%</text>
-  <text class="dim" x="505" y="363">7826.0 M pts/s</text>
-  <text class="lbl" x="210" y="399" text-anchor="end">Pandemic Felsenstein phylo</text>
-  <rect class="bar-pos" x="354" y="388" width="85" height="14" rx="1.5"/>
-  <text class="val" x="447" y="399">+33%</text>
-  <text class="dim" x="495" y="399">18.7 G node-sites/s</text>
-  <text class="lbl" x="210" y="435" text-anchor="end">AutoDock Vina screening</text>
+  <text class="lbl" x="210" y="147" text-anchor="end">Smith-Waterman (u8[64])</text>
+  <rect class="bar-pos" x="354" y="136" width="196" height="14" rx="1.5"/>
+  <text class="val" x="558" y="147">+76%</text>
+  <text class="dim" x="606" y="147">1164.8 GCUPS</text>
+  <text class="lbl" x="210" y="183" text-anchor="end">protein_evo</text>
+  <rect class="bar-pos" x="354" y="172" width="173" height="14" rx="1.5"/>
+  <text class="val" x="535" y="183">+67%</text>
+  <text class="dim" x="583" y="183">259.3 G tri-mac/s</text>
+  <text class="lbl" x="210" y="219" text-anchor="end">Myers edit distance (u64[8])</text>
+  <rect class="bar-pos" x="354" y="208" width="157" height="14" rx="1.5"/>
+  <text class="val" x="519" y="219">+60%</text>
+  <text class="dim" x="567" y="219">2849.0 GCUPS</text>
+  <text class="lbl" x="210" y="255" text-anchor="end">3D seismic elastic FDTD</text>
+  <rect class="bar-pos" x="354" y="244" width="155" height="14" rx="1.5"/>
+  <text class="val" x="517" y="255">+60%</text>
+  <text class="dim" x="565" y="255">4.2 G cell-steps/s</text>
+  <text class="lbl" x="210" y="291" text-anchor="end">Li-ion battery SPMe</text>
+  <rect class="bar-pos" x="354" y="280" width="149" height="14" rx="1.5"/>
+  <text class="val" x="511" y="291">+57%</text>
+  <text class="dim" x="559" y="291">225.7 G shell-steps/s</text>
+  <text class="lbl" x="210" y="327" text-anchor="end">Fusion Boris PIC plasma</text>
+  <rect class="bar-pos" x="354" y="316" width="142" height="14" rx="1.5"/>
+  <text class="val" x="504" y="327">+55%</text>
+  <text class="dim" x="552" y="327">11.4 G p-steps/s</text>
+  <text class="lbl" x="210" y="363" text-anchor="end">cryo_em</text>
+  <rect class="bar-pos" x="354" y="352" width="97" height="14" rx="1.5"/>
+  <text class="val" x="459" y="363">+38%</text>
+  <text class="dim" x="507" y="363">271.8 G cmp/s</text>
+  <text class="lbl" x="210" y="399" text-anchor="end">DFT PBE exchange-corr.</text>
+  <rect class="bar-pos" x="354" y="388" width="95" height="14" rx="1.5"/>
+  <text class="val" x="457" y="399">+37%</text>
+  <text class="dim" x="505" y="399">7826.0 M pts/s</text>
+  <text class="lbl" x="210" y="435" text-anchor="end">Pandemic Felsenstein phylo</text>
   <rect class="bar-pos" x="354" y="424" width="85" height="14" rx="1.5"/>
   <text class="val" x="447" y="435">+33%</text>
-  <text class="dim" x="495" y="435">13.1 G pairs/s</text>
-  <text class="lbl" x="210" y="471" text-anchor="end">3D tumor reaction-diffusion</text>
-  <rect class="bar-pos" x="354" y="460" width="81" height="14" rx="1.5"/>
-  <text class="val" x="443" y="471">+32%</text>
-  <text class="dim" x="491" y="471">9.6 G vox-steps/s</text>
-  <text class="lbl" x="210" y="507" text-anchor="end">mri_cs</text>
-  <rect class="bar-pos" x="354" y="496" width="75" height="14" rx="1.5"/>
-  <text class="val" x="437" y="507">+29%</text>
-  <text class="dim" x="485" y="507">367.9 M pix-iters/s</text>
-  <text class="lbl" x="210" y="543" text-anchor="end">Myers edit distance (u64[8])</text>
-  <rect class="bar-pos" x="354" y="532" width="67" height="14" rx="1.5"/>
-  <text class="val" x="429" y="543">+26%</text>
-  <text class="dim" x="477" y="543">2644.1 GCUPS</text>
+  <text class="dim" x="495" y="435">18.7 G node-sites/s</text>
+  <text class="lbl" x="210" y="471" text-anchor="end">AutoDock Vina screening</text>
+  <rect class="bar-pos" x="354" y="460" width="85" height="14" rx="1.5"/>
+  <text class="val" x="447" y="471">+33%</text>
+  <text class="dim" x="495" y="471">13.1 G pairs/s</text>
+  <text class="lbl" x="210" y="507" text-anchor="end">3D tumor reaction-diffusion</text>
+  <rect class="bar-pos" x="354" y="496" width="81" height="14" rx="1.5"/>
+  <text class="val" x="443" y="507">+32%</text>
+  <text class="dim" x="491" y="507">9.6 G vox-steps/s</text>
+  <text class="lbl" x="210" y="543" text-anchor="end">mri_cs</text>
+  <rect class="bar-pos" x="354" y="532" width="75" height="14" rx="1.5"/>
+  <text class="val" x="437" y="543">+29%</text>
+  <text class="dim" x="485" y="543">367.9 M pix-iters/s</text>
   <text class="lbl" x="210" y="579" text-anchor="end">2D Rothermel wildfire</text>
   <rect class="bar-pos" x="354" y="568" width="67" height="14" rx="1.5"/>
   <text class="val" x="429" y="579">+26%</text>
@@ -105,54 +105,54 @@
   <rect class="bar-pos" x="354" y="604" width="65" height="14" rx="1.5"/>
   <text class="val" x="427" y="615">+25%</text>
   <text class="dim" x="475" y="615">5074.8 K reads/s</text>
-  <text class="lbl" x="210" y="651" text-anchor="end">3D Cone-Beam CT FDK</text>
-  <rect class="bar-pos" x="354" y="640" width="52" height="14" rx="1.5"/>
-  <text class="val" x="414" y="651">+20%</text>
-  <text class="dim" x="462" y="651">9.5 G vox-proj/s</text>
-  <text class="lbl" x="210" y="687" text-anchor="end">Boys function F0..F4</text>
-  <rect class="bar-pos" x="354" y="676" width="49" height="14" rx="1.5"/>
-  <text class="val" x="411" y="687">+19%</text>
-  <text class="dim" x="459" y="687">19175.4 M pts/s</text>
-  <text class="lbl" x="210" y="723" text-anchor="end">Hodgkin-Huxley (f32[16])</text>
-  <rect class="bar-pos" x="354" y="712" width="46" height="14" rx="1.5"/>
-  <text class="val" x="408" y="723">+18%</text>
-  <text class="dim" x="456" y="723">13903.6 M n-steps/s</text>
-  <text class="lbl" x="210" y="759" text-anchor="end">flash_attn</text>
-  <rect class="bar-pos" x="354" y="748" width="43" height="14" rx="1.5"/>
-  <text class="val" x="405" y="759">+17%</text>
-  <text class="dim" x="453" y="759">515.3 GFLOP/s</text>
-  <text class="lbl" x="210" y="795" text-anchor="end">PME electrostatics + LJ</text>
-  <rect class="bar-pos" x="354" y="784" width="42" height="14" rx="1.5"/>
-  <text class="val" x="404" y="795">+16%</text>
-  <text class="dim" x="452" y="795">19.0 G pairs/s</text>
-  <text class="lbl" x="210" y="831" text-anchor="end">Minimap2 anchor chaining</text>
-  <rect class="bar-pos" x="354" y="820" width="30" height="14" rx="1.5"/>
-  <text class="val" x="392" y="831">+12%</text>
-  <text class="dim" x="440" y="831">1084.2 M anchors/s</text>
-  <text class="lbl" x="210" y="867" text-anchor="end">3D cardiac monodomain</text>
-  <rect class="bar-pos" x="354" y="856" width="23" height="14" rx="1.5"/>
-  <text class="val" x="385" y="867">+9%</text>
-  <text class="dim" x="433" y="867">19.1 G vox-steps/s</text>
-  <text class="lbl" x="210" y="903" text-anchor="end">Climate 2-stream radiation</text>
-  <rect class="bar-pos" x="354" y="892" width="14" height="14" rx="1.5"/>
-  <text class="val" x="376" y="903">+6%</text>
-  <text class="dim" x="424" y="903">16.8 G layer-cols/s</text>
-  <text class="lbl" x="210" y="939" text-anchor="end">Tsunami shallow-water SWE</text>
+  <text class="lbl" x="210" y="651" text-anchor="end">Molecular dynamics LJ (8T)</text>
+  <rect class="bar-pos" x="354" y="640" width="56" height="14" rx="1.5"/>
+  <text class="val" x="418" y="651">+22%</text>
+  <text class="dim" x="466" y="651">142.0 M a-steps/s</text>
+  <text class="lbl" x="210" y="687" text-anchor="end">3D Cone-Beam CT FDK</text>
+  <rect class="bar-pos" x="354" y="676" width="52" height="14" rx="1.5"/>
+  <text class="val" x="414" y="687">+20%</text>
+  <text class="dim" x="462" y="687">9.5 G vox-proj/s</text>
+  <text class="lbl" x="210" y="723" text-anchor="end">Boys function F0..F4</text>
+  <rect class="bar-pos" x="354" y="712" width="49" height="14" rx="1.5"/>
+  <text class="val" x="411" y="723">+19%</text>
+  <text class="dim" x="459" y="723">19175.4 M pts/s</text>
+  <text class="lbl" x="210" y="759" text-anchor="end">Hodgkin-Huxley (f32[16])</text>
+  <rect class="bar-pos" x="354" y="748" width="46" height="14" rx="1.5"/>
+  <text class="val" x="408" y="759">+18%</text>
+  <text class="dim" x="456" y="759">13903.6 M n-steps/s</text>
+  <text class="lbl" x="210" y="795" text-anchor="end">flash_attn</text>
+  <rect class="bar-pos" x="354" y="784" width="43" height="14" rx="1.5"/>
+  <text class="val" x="405" y="795">+17%</text>
+  <text class="dim" x="453" y="795">515.3 GFLOP/s</text>
+  <text class="lbl" x="210" y="831" text-anchor="end">PME electrostatics + LJ</text>
+  <rect class="bar-pos" x="354" y="820" width="42" height="14" rx="1.5"/>
+  <text class="val" x="404" y="831">+16%</text>
+  <text class="dim" x="452" y="831">19.0 G pairs/s</text>
+  <text class="lbl" x="210" y="867" text-anchor="end">Minimap2 anchor chaining</text>
+  <rect class="bar-pos" x="354" y="856" width="30" height="14" rx="1.5"/>
+  <text class="val" x="392" y="867">+12%</text>
+  <text class="dim" x="440" y="867">1084.2 M anchors/s</text>
+  <text class="lbl" x="210" y="903" text-anchor="end">3D cardiac monodomain</text>
+  <rect class="bar-pos" x="354" y="892" width="23" height="14" rx="1.5"/>
+  <text class="val" x="385" y="903">+9%</text>
+  <text class="dim" x="433" y="903">19.1 G vox-steps/s</text>
+  <text class="lbl" x="210" y="939" text-anchor="end">Climate 2-stream radiation</text>
   <rect class="bar-pos" x="354" y="928" width="14" height="14" rx="1.5"/>
-  <text class="val" x="376" y="939">+5%</text>
-  <text class="dim" x="424" y="939">4.3 G cell-steps/s</text>
-  <text class="lbl" x="210" y="975" text-anchor="end">Epidemic SEIR ensemble</text>
-  <rect class="bar-pos" x="354" y="964" width="10" height="14" rx="1.5"/>
-  <text class="val" x="372" y="975">+4%</text>
-  <text class="dim" x="420" y="975">42.4 G reg-days/s</text>
-  <text class="lbl" x="210" y="1011" text-anchor="end">GATK Pair-HMM (f32[16])</text>
-  <rect class="bar-pos" x="354" y="1000" width="7" height="14" rx="1.5"/>
-  <text class="val" x="369" y="1011">+3%</text>
-  <text class="dim" x="417" y="1011">122.3 GCUPS</text>
-  <text class="lbl" x="210" y="1047" text-anchor="end">Molecular dynamics LJ (8T)</text>
-  <rect class="bar-pos" x="354" y="1036" width="2" height="14" rx="1.5"/>
-  <text class="val" x="364" y="1047">+1%</text>
-  <text class="dim" x="412" y="1047">117.6 M a-steps/s</text>
+  <text class="val" x="376" y="939">+6%</text>
+  <text class="dim" x="424" y="939">16.8 G layer-cols/s</text>
+  <text class="lbl" x="210" y="975" text-anchor="end">Tsunami shallow-water SWE</text>
+  <rect class="bar-pos" x="354" y="964" width="14" height="14" rx="1.5"/>
+  <text class="val" x="376" y="975">+5%</text>
+  <text class="dim" x="424" y="975">4.3 G cell-steps/s</text>
+  <text class="lbl" x="210" y="1011" text-anchor="end">Epidemic SEIR ensemble</text>
+  <rect class="bar-pos" x="354" y="1000" width="10" height="14" rx="1.5"/>
+  <text class="val" x="372" y="1011">+4%</text>
+  <text class="dim" x="420" y="1011">42.4 G reg-days/s</text>
+  <text class="lbl" x="210" y="1047" text-anchor="end">GATK Pair-HMM (f32[16])</text>
+  <rect class="bar-pos" x="354" y="1036" width="7" height="14" rx="1.5"/>
+  <text class="val" x="369" y="1047">+3%</text>
+  <text class="dim" x="417" y="1047">122.3 GCUPS</text>
   <text class="lbl" x="210" y="1083" text-anchor="end">Liquid-biopsy ctDNA caller</text>
   <rect class="bar-pos" x="354" y="1072" width="2" height="14" rx="1.5"/>
   <text class="val" x="364" y="1083">+1%</text>

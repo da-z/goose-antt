@@ -283,7 +283,21 @@ fn main() {
     if fallback_seen < 1 || max_err > 1.0e-4 { exit(5); }
 
     // 2. Multi-core `par for` throughput benchmark over `n_batches` x 16 pairs.
-    let n_workers: i64 = 16;
+    var hw: i64 = hardware_threads();
+    var tbuf: u8[>..] = [];
+    if env("GOOSE_THREADS", tbuf) && tbuf.len > 0 {
+        var v: i64 = 0; var ok = true;
+        for i in 0..tbuf.len {
+            let ch = tbuf[i];
+            if ch >= 48 && ch <= 57 { v = v * 10 + (ch - 48); } else { ok = false; }
+        }
+        if ok && v >= 1 { hw = v; }
+    }
+    let cap = min(hw, 16);
+    var n_workers: i64 = 1;
+    while n_workers * 2 <= cap && (n_batches % (n_workers * 2)) == 0 {
+        n_workers *= 2;
+    }
     let pool_batches: i64 = 64;
     var p_rd: ReadBase[>..] = []; p_rd.resize(pool_batches * rlen, zrb);
     var p_hb: Bases16[>..] = []; p_hb.resize(pool_batches * hlen, zhb);

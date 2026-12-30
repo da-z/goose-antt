@@ -295,7 +295,21 @@ fn main() {
     // 3. Multi-core 4-pack register-blocked population benchmark (65,536 neurons x 2,000 steps).
     let n_packs: i64 = if bench { 4096 } else { 64 };
     let n_steps: i64 = if bench { 2000 } else { 100 };
-    let n_workers: i64 = 16;
+    var hw: i64 = hardware_threads();
+    var tbuf: u8[>..] = [];
+    if env("GOOSE_THREADS", tbuf) && tbuf.len > 0 {
+        var v: i64 = 0; var ok = true;
+        for i in 0..tbuf.len {
+            let ch = tbuf[i];
+            if ch >= 48 && ch <= 57 { v = v * 10 + (ch - 48); } else { ok = false; }
+        }
+        if ok && v >= 1 { hw = v; }
+    }
+    let cap = min(hw, 16);
+    var n_workers: i64 = 1;
+    while n_workers * 2 <= cap && (n_packs % (n_workers * 2)) == 0 {
+        n_workers *= 2;
+    }
     let n_neurons: i64 = n_packs * 16;
     var pop: NeuronPack16[>..] = [];
     pop.resize(n_packs, make_resting_pack(6.0, 0.5));
