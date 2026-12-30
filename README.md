@@ -75,19 +75,17 @@ GOOSE_CC=clang ./bin/goose build --simd native src/tests.goose -o /tmp/goose_ant
 /tmp/goose_antt_tests
 ```
 
-### Use as a Git Submodule
+### Use as a Goose Package (Zero Submodules!)
 
-```sh
-git submodule add https://github.com/da-z/goose-antt.git upstream/goose-antt
-```
-
-Then import the headless Vulkan 1.4 runtime from your project:
+Import the headless Vulkan 1.4 compute runtime directly from GitHub:
 
 ```goose
-import vk_compute from "../upstream/goose-antt/gpu";
+import vk_compute from "da-z/goose-antt@v0.1.0";
 ```
 
-And add `"../upstream/goose-antt/gpu/vk_compute.h"` to your `.build` file's `c_headers`.
+Goose fetches the package into `~/.goose/pkg/` and automatically splices `gpu/vk_compute.h` via `vk_compute.build`.
+
+*(Git submodule usage `git submodule add https://github.com/da-z/goose-antt.git upstream/goose-antt` also remains supported.)*
 
 ---
 
