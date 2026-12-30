@@ -34,6 +34,8 @@ fn glsl_scalar_type(pool: const AstPool&, ty_id: i64) -> const u8[:], bool {
     if name == "CoopMatA" { return "coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseA>", true; }
     if name == "CoopMatB" { return "coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseB>", true; }
     if name == "CoopMatC" { return "coopmat<float, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>", true; }
+    if name == "CoopMat8A" { return "coopmat8_a", true; }
+    if name == "CoopMat8C" { return "coopmat8_c", true; }
     return "", false;
 }
 
@@ -405,6 +407,14 @@ recursive fn emit_glsl_expr(
         }
         if cname == "coop_zero_c" && e.list_len == 0 {
             format(out, "coopmat<float, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>(0.0)");
+            return true;
+        }
+        if cname == "coop8_init_a" && e.list_len == 0 {
+            format(out, "coopmat8_a(float16_t(0.0))");
+            return true;
+        }
+        if cname == "coop8_zero_c" && e.list_len == 0 {
+            format(out, "coopmat8_c(0.0)");
             return true;
         }
         if cname == "coop_mma" && e.list_len == 3 {
@@ -892,7 +902,7 @@ fn emit_gpu_kernel_shader(
     }
 
     let uses_dp4a = find(body_glsl, "dotPacked4x8EXT(") >= 0;
-    let uses_coop_mat = param_has_f16 || uses_dp4a || find(shared_decls, "float16_t") >= 0 || find(body_glsl, "coopmat<") >= 0 || find(body_glsl, "float16_t") >= 0 || find(body_glsl, "subgroupBarrier(") >= 0 || find(body_glsl, "subgroupAdd(") >= 0 || find(body_glsl, "subgroupMax(") >= 0;
+    let uses_coop_mat = param_has_f16 || uses_dp4a || find(shared_decls, "float16_t") >= 0 || find(body_glsl, "coopmat<") >= 0 || find(body_glsl, "coopmat8_") >= 0 || find(body_glsl, "float16_t") >= 0 || find(body_glsl, "subgroupBarrier(") >= 0 || find(body_glsl, "subgroupAdd(") >= 0 || find(body_glsl, "subgroupMax(") >= 0;
 
     if is_metal {
         if find(body_glsl, ".length()") >= 0 {
@@ -978,6 +988,43 @@ fn emit_gpu_kernel_shader(
         format(msl_src, "    simdgroup_store(c.m2, ptr + off, stride, ulong2(0, 8), false);\n");
         format(msl_src, "    simdgroup_store(c.m3, ptr + off, stride, ulong2(8, 8), false);\n");
         format(msl_src, "}\n");
+        format(msl_src, "template<typename T, int Use>\n");
+        format(msl_src, "struct coopmat8 {\n");
+        format(msl_src, "    simdgroup_matrix<T, 8, 8> m0, m1;\n");
+        format(msl_src, "    coopmat8() thread = default;\n");
+        format(msl_src, "    explicit coopmat8(T v) thread : m0(v), m1(v) {}\n");
+        format(msl_src, "};\n");
+        format(msl_src, "using coopmat8_a = coopmat8<half, 0>;\n");
+        format(msl_src, "using coopmat8_c = coopmat8<float, 2>;\n");
+        format(msl_src, "template<typename T, int Use>\n");
+        format(msl_src, "static inline void coopMatLoad(thread coopmat8<T, Use>& a, threadgroup const T* ptr, uint off, uint stride, int layout) {\n");
+        format(msl_src, "    (void)layout;\n");
+        format(msl_src, "    simdgroup_load(a.m0, ptr + off, stride, ulong2(0, 0), false);\n");
+        format(msl_src, "    simdgroup_load(a.m1, ptr + off, stride, ulong2(8, 0), false);\n");
+        format(msl_src, "}\n");
+        format(msl_src, "template<typename T, int Use>\n");
+        format(msl_src, "static inline void coopMatLoad(thread coopmat8<T, Use>& a, const device T* ptr, uint off, uint stride, int layout) {\n");
+        format(msl_src, "    (void)layout;\n");
+        format(msl_src, "    simdgroup_load(a.m0, ptr + off, stride, ulong2(0, 0), false);\n");
+        format(msl_src, "    simdgroup_load(a.m1, ptr + off, stride, ulong2(8, 0), false);\n");
+        format(msl_src, "}\n");
+        format(msl_src, "static inline coopmat8_c coopMatMulAdd(coopmat8_a a, coopmat<half, 0, 16, 16, 1> b, coopmat8_c c) {\n");
+        format(msl_src, "    simdgroup_multiply_accumulate(c.m0, a.m0, b.m0, c.m0);\n");
+        format(msl_src, "    simdgroup_multiply_accumulate(c.m0, a.m1, b.m2, c.m0);\n");
+        format(msl_src, "    simdgroup_multiply_accumulate(c.m1, a.m0, b.m1, c.m1);\n");
+        format(msl_src, "    simdgroup_multiply_accumulate(c.m1, a.m1, b.m3, c.m1);\n");
+        format(msl_src, "    return c;\n");
+        format(msl_src, "}\n");
+        format(msl_src, "static inline void coopMatStore(coopmat8_c c, threadgroup float* ptr, uint off, uint stride, int layout) {\n");
+        format(msl_src, "    (void)layout;\n");
+        format(msl_src, "    simdgroup_store(c.m0, ptr + off, stride, ulong2(0, 0), false);\n");
+        format(msl_src, "    simdgroup_store(c.m1, ptr + off, stride, ulong2(8, 0), false);\n");
+        format(msl_src, "}\n");
+        format(msl_src, "static inline void coopMatStore(coopmat8_c c, device float* ptr, uint off, uint stride, int layout) {\n");
+        format(msl_src, "    (void)layout;\n");
+        format(msl_src, "    simdgroup_store(c.m0, ptr + off, stride, ulong2(0, 0), false);\n");
+        format(msl_src, "    simdgroup_store(c.m1, ptr + off, stride, ulong2(8, 0), false);\n");
+        format(msl_src, "}\n");
         format(msl_src, "static inline void coopMatStore(coopmat<float, 0, 16, 16, 2> c, device float* ptr, uint off, uint stride, int layout) {\n");
         format(msl_src, "    (void)layout;\n");
         format(msl_src, "    simdgroup_store(c.m0, ptr + off, stride, ulong2(0, 0), false);\n");
@@ -1045,6 +1092,8 @@ fn emit_gpu_kernel_shader(
     if uses_coop_mat {
         format(glsl_src, "#extension GL_KHR_memory_scope_semantics : enable\n");
         format(glsl_src, "#extension GL_KHR_cooperative_matrix : enable\n");
+        format(glsl_src, "#define coopmat8_a coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseA>\n");
+        format(glsl_src, "#define coopmat8_c coopmat<float, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>\n");
         format(glsl_src, "#extension GL_KHR_shader_subgroup_basic : enable\n");
         format(glsl_src, "#extension GL_KHR_shader_subgroup_arithmetic : enable\n");
         format(glsl_src, "#extension GL_EXT_shader_explicit_arithmetic_types_float16 : enable\n");
