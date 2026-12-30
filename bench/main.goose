@@ -704,6 +704,13 @@ fn parse_engine_output(
         var da: u8[>..] = []; format(da, "ref_sum=", token_after(line, "ref_sum=")); set_s64(diag_a, da);
         return true;
     }
+    if pkg == "astar_align" {
+        let kr, ok1 = parse_after(line, "ms (");
+        if !ok1 { return false; }
+        val_a = kr; err_a = 0.0;
+        var da: u8[>..] = []; format(da, "ed_sum=", token_after(line, "ed_sum=")); set_s64(diag_a, da);
+        return true;
+    }
     return false;
 }
 
@@ -819,6 +826,7 @@ fn benchmark_engine(
     else if spec.pkg == "flash_attn" { unit_a = "GFLOP/s"; }
     else if spec.pkg == "rkl2_sts" { unit_a = "G eff-vox-steps/s"; }
     else if spec.pkg == "cryo_bnb" { unit_a = "G eff-cmp/s"; }
+    else if spec.pkg == "astar_align" { unit_a = "K reads/s"; }
 
     var m1 = MetricResult {
         benchmark: [], unit: [], threads_mt: mt_th,
@@ -849,7 +857,7 @@ fn benchmark_engine(
 // ---------------------------------------------------------------------------
 
 fn cmd_run(only: const u8[:], n_runs: i64, do_record: bool, label: const u8[:], strict: bool) -> i64 {
-    let specs: EngineSpec[27] = [
+    let specs: EngineSpec[28] = [
         EngineSpec { pkg: "dna_align", mt_threads: 16, metric_a: "dna_align:sw64", metric_b: "dna_align:myers64x8" },
         EngineSpec { pkg: "hodgkin_huxley", mt_threads: 16, metric_a: "hodgkin_huxley", metric_b: "" },
         EngineSpec { pkg: "molecular_dynamics", mt_threads: 8, metric_a: "molecular_dynamics", metric_b: "" },
@@ -877,6 +885,7 @@ fn cmd_run(only: const u8[:], n_runs: i64, do_record: bool, label: const u8[:], 
         EngineSpec { pkg: "flash_attn", mt_threads: 16, metric_a: "flash_attn", metric_b: "" },
         EngineSpec { pkg: "rkl2_sts", mt_threads: 16, metric_a: "rkl2_sts", metric_b: "" },
         EngineSpec { pkg: "cryo_bnb", mt_threads: 16, metric_a: "cryo_bnb", metric_b: "" },
+        EngineSpec { pkg: "astar_align", mt_threads: 16, metric_a: "astar_align", metric_b: "" },
     ];
 
     let cc = detect_cc();
