@@ -775,6 +775,14 @@ fn parse_engine_output(
         var da: u8[>..] = []; format(da, "mean_x=", token_after(line, "mean_x=")); set_s64(diag_a, da);
         return true;
     }
+    if pkg == "pq_ann" {
+        let gf, ok1 = parse_after(line, "throughput=");
+        let er, ok2 = parse_after(line, "err=");
+        if !(ok1 && ok2) { return false; }
+        val_a = gf; err_a = er;
+        var da: u8[>..] = []; format(da, "idx_sum=", token_after(line, "idx_sum=")); set_s64(diag_a, da);
+        return true;
+    }
     return false;
 }
 
@@ -899,6 +907,7 @@ fn benchmark_engine(
     else if spec.pkg == "sinkhorn_ot" { unit_a = "G eff-FLOP/s"; }
     else if spec.pkg == "ssm_hyena" { unit_a = "G eff-FLOP/s"; }
     else if spec.pkg == "cheb_quantum" { unit_a = "G eff-site-stages/s"; }
+    else if spec.pkg == "pq_ann" { unit_a = "G eff-FLOP/s"; }
 
     var m1 = MetricResult {
         benchmark: [], unit: [], threads_mt: mt_th,
@@ -929,7 +938,7 @@ fn benchmark_engine(
 // ---------------------------------------------------------------------------
 
 fn cmd_run(only: const u8[:], n_runs: i64, do_record: bool, label: const u8[:], strict: bool) -> i64 {
-    let specs: EngineSpec[36] = [
+    let specs: EngineSpec[37] = [
         EngineSpec { pkg: "dna_align", mt_threads: 16, metric_a: "dna_align:sw64", metric_b: "dna_align:myers64x8" },
         EngineSpec { pkg: "hodgkin_huxley", mt_threads: 16, metric_a: "hodgkin_huxley", metric_b: "" },
         EngineSpec { pkg: "molecular_dynamics", mt_threads: 8, metric_a: "molecular_dynamics", metric_b: "" },
@@ -966,6 +975,7 @@ fn cmd_run(only: const u8[:], n_runs: i64, do_record: bool, label: const u8[:], 
         EngineSpec { pkg: "sinkhorn_ot", mt_threads: 16, metric_a: "sinkhorn_ot", metric_b: "" },
         EngineSpec { pkg: "ssm_hyena", mt_threads: 16, metric_a: "ssm_hyena", metric_b: "" },
         EngineSpec { pkg: "cheb_quantum", mt_threads: 16, metric_a: "cheb_quantum", metric_b: "" },
+        EngineSpec { pkg: "pq_ann", mt_threads: 16, metric_a: "pq_ann", metric_b: "" },
     ];
 
     let cc = detect_cc();

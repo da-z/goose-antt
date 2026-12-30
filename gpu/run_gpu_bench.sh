@@ -27,7 +27,8 @@ echo "=== 1. Compiling idiomatic Goose GPU kernels + AnTT-verified cores ==="
     ./bin/goose-antt compile-gpu gpu/climate_gcm_kernels.goose gpu/climate_gcm_shaders.goose examples/climate_gcm && \
     ./bin/goose-antt compile-gpu gpu/sinkhorn_ot_kernels.goose gpu/sinkhorn_ot_shaders.goose examples/sinkhorn_ot && \
     ./bin/goose-antt compile-gpu gpu/ssm_hyena_kernels.goose gpu/ssm_hyena_shaders.goose examples/ssm_hyena && \
-    ./bin/goose-antt compile-gpu gpu/cheb_quantum_kernels.goose gpu/cheb_quantum_shaders.goose examples/cheb_quantum)
+    ./bin/goose-antt compile-gpu gpu/cheb_quantum_kernels.goose gpu/cheb_quantum_shaders.goose examples/cheb_quantum && \
+    ./bin/goose-antt compile-gpu gpu/pq_ann_kernels.goose gpu/pq_ann_shaders.goose examples/pq_ann)
 
 echo "=== 2. Building Goose GPU binaries (embed_shader -> Vulkan 1.4 SPIR-V) ==="
 GOOSE_CC=clang "$ROOT/bin/goose" build "$ROOT/gpu/epi_seir_gpu.goose" -o "$BIN/goose_epi_gpu"
@@ -47,6 +48,7 @@ GOOSE_CC=clang "$ROOT/bin/goose" build "$ROOT/gpu/climate_gcm_gpu.goose" -o "$BI
 GOOSE_CC=clang "$ROOT/bin/goose" build "$ROOT/gpu/sinkhorn_ot_gpu.goose" -o "$BIN/goose_sinkhorn_ot_gpu"
 GOOSE_CC=clang "$ROOT/bin/goose" build "$ROOT/gpu/ssm_hyena_gpu.goose" -o "$BIN/goose_ssm_hyena_gpu"
 GOOSE_CC=clang "$ROOT/bin/goose" build "$ROOT/gpu/cheb_quantum_gpu.goose" -o "$BIN/goose_cheb_quantum_gpu"
+GOOSE_CC=clang "$ROOT/bin/goose" build "$ROOT/gpu/pq_ann_gpu.goose" -o "$BIN/goose_pq_ann_gpu"
 
 echo "=== 3. Building CUDA 13.5 baselines (-O3 and -O3 --use_fast_math) ==="
 NVCC="${NVCC:-/opt/cuda/bin/nvcc}"
@@ -69,80 +71,85 @@ NVCC="${NVCC:-/opt/cuda/bin/nvcc}"
 "$NVCC" -O3 -arch=native "$ROOT/gpu/sinkhorn_ot_cuda.cu" -o "$BIN/cuda_sinkhorn_ot"
 "$NVCC" -O3 -arch=native "$ROOT/gpu/ssm_hyena_cuda.cu" -o "$BIN/cuda_ssm_hyena"
 "$NVCC" -O3 -arch=native "$ROOT/gpu/cheb_quantum_cuda.cu" -o "$BIN/cuda_cheb_quantum"
+"$NVCC" -O3 -arch=native "$ROOT/gpu/pq_ann_cuda.cu" -lcublas -o "$BIN/cuda_pq_ann"
 
 echo "=== 4. Running RTX 5080 Head-to-Head Benchmarks ==="
-echo "--- [1/17] Epidemic SEIR (1.05M scenarios x 365 days x 20 iters = 7.65B region-days) ---"
+echo "--- [1/18] Epidemic SEIR (1.05M scenarios x 365 days x 20 iters = 7.65B region-days) ---"
 "$BIN/goose_epi_gpu"
 "$BIN/cuda_epi"
 echo "(with --use_fast_math):"
 "$BIN/cuda_epi_fm"
 
-echo "--- [2/17] Hodgkin-Huxley (262K neurons x 2,000 steps x 4 iters = 2.10B neuron-steps) ---"
+echo "--- [2/18] Hodgkin-Huxley (262K neurons x 2,000 steps x 4 iters = 2.10B neuron-steps) ---"
 "$BIN/goose_hh_gpu"
 "$BIN/cuda_hh"
 echo "(with --use_fast_math):"
 "$BIN/cuda_hh_fm"
 
-echo "--- [3/17] Quantum Chemistry Boys F_0..F_4 (67.1M quartets x 20 iters = 1.34B quartets) ---"
+echo "--- [3/18] Quantum Chemistry Boys F_0..F_4 (67.1M quartets x 20 iters = 1.34B quartets) ---"
 "$BIN/goose_qchem_gpu"
 "$BIN/cuda_qchem"
 echo "(with --use_fast_math):"
 "$BIN/cuda_qchem_fm"
 
-echo "--- [4/17] Compressed Sensing MRI FISTA (512x512, 4x accel, 32 iters, vs NVIDIA cuFFT) ---"
+echo "--- [4/18] Compressed Sensing MRI FISTA (512x512, 4x accel, 32 iters, vs NVIDIA cuFFT) ---"
 "$BIN/goose_mri_cs_gpu"
 "$BIN/cuda_mri_cs"
 
-echo "--- [5/17] Cryo-EM 3D Orientation Matching (16K particles x 1K refs x 256 shells, vs cuBLAS) ---"
+echo "--- [5/18] Cryo-EM 3D Orientation Matching (16K particles x 1K refs x 256 shells, vs cuBLAS) ---"
 "$BIN/goose_cryo_em_gpu"
 "$BIN/cuda_cryo_em"
 
-echo "--- [6/17] AlphaFold2/3 Evoformer Triangle Update (N=256, C=128 = 2.15B MACs, vs cuBLAS) ---"
+echo "--- [6/18] AlphaFold2/3 Evoformer Triangle Update (N=256, C=128 = 2.15B MACs, vs cuBLAS) ---"
 "$BIN/goose_protein_evo_gpu"
 "$BIN/cuda_protein_evo"
 
-echo "--- [7/17] Online-Softmax FlashAttention-2 (B=8, H=8, D=64, T=512..2048, vs PyTorch SDPA) ---"
+echo "--- [7/18] Online-Softmax FlashAttention-2 (B=8, H=8, D=64, T=512..2048, vs PyTorch SDPA) ---"
 "$BIN/goose_flash_attn_gpu"
 if python3 -c "import torch" 2>/dev/null; then
     python3 "$ROOT/gpu/bench_flash_attn_pt.py"
 fi
 
-echo "--- [8/17] RKL2 Super-Time-Stepping 3D Diffusion (128x128x64, T=144.0, vs CUDA Explicit Euler) ---"
+echo "--- [8/18] RKL2 Super-Time-Stepping 3D Diffusion (128x128x64, T=144.0, vs CUDA Explicit Euler) ---"
 "$BIN/goose_rkl2_sts_gpu"
 "$BIN/cuda_rkl2_sts"
 
-echo "--- [9/17] Branch-and-Bound Cryo-EM Orientation Matching (16K x 2K x 128, vs cuBLAS SGEMM) ---"
+echo "--- [9/18] Branch-and-Bound Cryo-EM Orientation Matching (16K x 2K x 128, vs cuBLAS SGEMM) ---"
 "$BIN/goose_cryo_bnb_gpu"
 "$BIN/cuda_cryo_bnb"
 
-echo "--- [10/17] Certified Cauchy-Schwarz Sparse FlashAttention (H=16, T=2048, D=64, vs cuBLAS) ---"
+echo "--- [10/18] Certified Cauchy-Schwarz Sparse FlashAttention (H=16, T=2048, D=64, vs cuBLAS) ---"
 "$BIN/goose_sparse_flash_gpu"
 "$BIN/cuda_sparse_flash"
 
-echo "--- [11/17] FMM O(N log N) Morton-Tree Multipole N-Body (N=32768, theta=0.5, vs CUDA Direct) ---"
+echo "--- [11/18] FMM O(N log N) Morton-Tree Multipole N-Body (N=32768, theta=0.5, vs CUDA Direct) ---"
 "$BIN/goose_fmm_nbody_gpu"
 "$BIN/cuda_fmm_nbody"
 
-echo "--- [12/17] Geometric Multigrid V-Cycle 3D Poisson (128^3, 5 V(1,1) vs CUDA Optimal RB-SOR) ---"
+echo "--- [12/18] Geometric Multigrid V-Cycle 3D Poisson (128^3, 5 V(1,1) vs CUDA Optimal RB-SOR) ---"
 "$BIN/goose_multigrid_3d_gpu"
 "$BIN/cuda_multigrid_3d"
 
-echo "--- [13/17] Randomized CountSketch Evoformer (N=512, C=64, r=24, vs cuBLAS StridedBatched) ---"
+echo "--- [13/18] Randomized CountSketch Evoformer (N=512, C=64, r=24, vs cuBLAS StridedBatched) ---"
 "$BIN/goose_lowrank_evo_gpu"
 "$BIN/cuda_lowrank_evo"
 
-echo "--- [14/17] Semi-Implicit Spectral Atmospheric GCM (256x256, 128 SI steps vs CUDA Explicit RK2) ---"
+echo "--- [14/18] Semi-Implicit Spectral Atmospheric GCM (256x256, 128 SI steps vs CUDA Explicit RK2) ---"
 "$BIN/goose_climate_gcm_gpu"
 "$BIN/cuda_climate_gcm"
 
-echo "--- [15/17] Nystrom-Sinkhorn O(N r) Optimal Transport (B=16, N=1024, r=32 vs CUDA Dense Sinkhorn) ---"
+echo "--- [15/18] Nystrom-Sinkhorn O(N r) Optimal Transport (B=16, N=1024, r=32 vs CUDA Dense Sinkhorn) ---"
 "$BIN/goose_sinkhorn_ot_gpu"
 "$BIN/cuda_sinkhorn_ot"
 
-echo "--- [16/17] S4/Hyena O(L log L) 2-for-1 FFT SSM (B=512, L=4096 vs CUDA SMEM-Tiled Direct) ---"
+echo "--- [16/18] S4/Hyena O(L log L) 2-for-1 FFT SSM (B=512, L=4096 vs CUDA SMEM-Tiled Direct) ---"
 "$BIN/goose_ssm_hyena_gpu"
 "$BIN/cuda_ssm_hyena"
 
-echo "--- [17/17] Chebyshev Quantum Propagator (512x512, T=32, K=84 vs CUDA Explicit RK4 Graph) ---"
+echo "--- [17/18] Chebyshev Quantum Propagator (512x512, T=32, K=84 vs CUDA Explicit RK4 Graph) ---"
 "$BIN/goose_cheb_quantum_gpu"
 "$BIN/cuda_cheb_quantum"
+
+echo "--- [18/18] ADC-PQ 16x4 + Certified Exact 1-NN Rerank (Q=2048, N=65536, D=128 vs cuBLAS) ---"
+"$BIN/goose_pq_ann_gpu"
+"$BIN/cuda_pq_ann"

@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 1554" width="920" height="1554" role="img" aria-label="Multi-core scaling in pure Goose">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 1590" width="920" height="1590" role="img" aria-label="Multi-core scaling in pure Goose">
   <defs>
     <style>
       .paper { fill: #ffffff; }
@@ -23,27 +23,27 @@
       .dot-lo { fill: #64748b; }
     </style>
   </defs>
-  <rect class="paper" x="0" y="0" width="920" height="1554"/>
+  <rect class="paper" x="0" y="0" width="920" height="1590"/>
   <text class="title" x="24" y="36">Multi-core scaling in pure Goose</text>
   <text class="sub" x="24" y="57">Measured median speedup (MT / 1T) using Goose par for + AVX-512 simd for on AMD Ryzen 7 9800X3D 8-Core Processor</text>
-  <line class="zero" x1="224" y1="86" x2="224" y2="1496"/>
-  <text class="axis" x="224" y="1514" text-anchor="middle">0x</text>
-  <line class="grid" x1="282" y1="86" x2="282" y2="1496"/>
-  <text class="axis" x="282" y="1514" text-anchor="middle">2x</text>
-  <line class="grid" x1="341" y1="86" x2="341" y2="1496"/>
-  <text class="axis" x="341" y="1514" text-anchor="middle">4x</text>
-  <line class="grid" x1="400" y1="86" x2="400" y2="1496"/>
-  <text class="axis" x="400" y="1514" text-anchor="middle">6x</text>
-  <line class="ref-dash" x1="459" y1="86" x2="459" y2="1496"/>
-  <text class="axis" x="459" y="1514" text-anchor="middle">8x</text>
-  <line class="grid" x1="517" y1="86" x2="517" y2="1496"/>
-  <text class="axis" x="517" y="1514" text-anchor="middle">10x</text>
-  <line class="grid" x1="576" y1="86" x2="576" y2="1496"/>
-  <text class="axis" x="576" y="1514" text-anchor="middle">12x</text>
-  <line class="grid" x1="635" y1="86" x2="635" y2="1496"/>
-  <text class="axis" x="635" y="1514" text-anchor="middle">14x</text>
-  <line class="grid" x1="694" y1="86" x2="694" y2="1496"/>
-  <text class="axis" x="694" y="1514" text-anchor="middle">16x</text>
+  <line class="zero" x1="224" y1="86" x2="224" y2="1532"/>
+  <text class="axis" x="224" y="1550" text-anchor="middle">0x</text>
+  <line class="grid" x1="282" y1="86" x2="282" y2="1532"/>
+  <text class="axis" x="282" y="1550" text-anchor="middle">2x</text>
+  <line class="grid" x1="341" y1="86" x2="341" y2="1532"/>
+  <text class="axis" x="341" y="1550" text-anchor="middle">4x</text>
+  <line class="grid" x1="400" y1="86" x2="400" y2="1532"/>
+  <text class="axis" x="400" y="1550" text-anchor="middle">6x</text>
+  <line class="ref-dash" x1="459" y1="86" x2="459" y2="1532"/>
+  <text class="axis" x="459" y="1550" text-anchor="middle">8x</text>
+  <line class="grid" x1="517" y1="86" x2="517" y2="1532"/>
+  <text class="axis" x="517" y="1550" text-anchor="middle">10x</text>
+  <line class="grid" x1="576" y1="86" x2="576" y2="1532"/>
+  <text class="axis" x="576" y="1550" text-anchor="middle">12x</text>
+  <line class="grid" x1="635" y1="86" x2="635" y2="1532"/>
+  <text class="axis" x="635" y="1550" text-anchor="middle">14x</text>
+  <line class="grid" x1="694" y1="86" x2="694" y2="1532"/>
+  <text class="axis" x="694" y="1550" text-anchor="middle">16x</text>
   <text class="ref-lbl" x="459" y="80" text-anchor="middle">8 physical cores</text>
   <text class="lbl" x="210" y="111" text-anchor="end">Epidemic SEIR ensemble</text>
   <line class="stem-hi" x1="224" y1="107" x2="652" y2="107"/>
@@ -145,100 +145,105 @@
   <circle class="dot-lo" cx="447" cy="791" r="5"/>
   <text class="val" x="459" y="795">7.60x</text>
   <text class="dim" x="511" y="795">1829.1 to 13903.6 (16T)</text>
-  <text class="lbl" x="210" y="831" text-anchor="end">protein_evo</text>
-  <line class="stem" x1="224" y1="827" x2="446" y2="827"/>
-  <circle class="dot-lo" cx="446" cy="827" r="5"/>
-  <text class="val" x="458" y="831">7.57x</text>
-  <text class="dim" x="510" y="831">34.3 to 259.3 (16T)</text>
-  <text class="lbl" x="210" y="867" text-anchor="end">Tsunami shallow-water SWE</text>
-  <line class="stem" x1="224" y1="863" x2="445" y2="863"/>
-  <circle class="dot-lo" cx="445" cy="863" r="5"/>
-  <text class="val" x="457" y="867">7.54x</text>
-  <text class="dim" x="509" y="867">0.6 to 4.3 (16T)</text>
-  <text class="lbl" x="210" y="903" text-anchor="end">mri_cs</text>
-  <line class="stem" x1="224" y1="899" x2="433" y2="899"/>
-  <circle class="dot-lo" cx="433" cy="899" r="5"/>
-  <text class="val" x="445" y="903">7.14x</text>
-  <text class="dim" x="497" y="903">51.5 to 367.9 (16T)</text>
-  <text class="lbl" x="210" y="939" text-anchor="end">Liquid-biopsy ctDNA caller</text>
-  <line class="stem" x1="224" y1="935" x2="432" y2="935"/>
-  <circle class="dot-lo" cx="432" cy="935" r="5"/>
-  <text class="val" x="444" y="939">7.08x</text>
-  <text class="dim" x="496" y="939">883.1 to 6255.0 (16T)</text>
-  <text class="lbl" x="210" y="975" text-anchor="end">PME electrostatics + LJ</text>
-  <line class="stem" x1="224" y1="971" x2="428" y2="971"/>
-  <circle class="dot-lo" cx="428" cy="971" r="5"/>
-  <text class="val" x="440" y="975">6.95x</text>
-  <text class="dim" x="492" y="975">2.7 to 19.0 (16T)</text>
-  <text class="lbl" x="210" y="1011" text-anchor="end">GATK Pair-HMM (f32[16])</text>
-  <line class="stem" x1="224" y1="1007" x2="425" y2="1007"/>
-  <circle class="dot-lo" cx="425" cy="1007" r="5"/>
-  <text class="val" x="437" y="1011">6.87x</text>
-  <text class="dim" x="489" y="1011">17.8 to 122.3 (16T)</text>
-  <text class="lbl" x="210" y="1047" text-anchor="end">ssm_hyena</text>
-  <line class="stem" x1="224" y1="1043" x2="414" y2="1043"/>
-  <circle class="dot-lo" cx="414" cy="1043" r="5"/>
-  <text class="val" x="426" y="1047">6.50x</text>
-  <text class="dim" x="478" y="1047">1617.3 to 10504.7 (16T)</text>
-  <text class="lbl" x="210" y="1083" text-anchor="end">astar_align</text>
-  <line class="stem" x1="224" y1="1079" x2="411" y2="1079"/>
-  <circle class="dot-lo" cx="411" cy="1079" r="5"/>
-  <text class="val" x="423" y="1083">6.39x</text>
-  <text class="dim" x="475" y="1083">5.0 to 31.7 (16T)</text>
-  <text class="lbl" x="210" y="1119" text-anchor="end">fmm_nbody</text>
+  <text class="lbl" x="210" y="831" text-anchor="end">pq_ann</text>
+  <line class="stem" x1="224" y1="827" x2="447" y2="827"/>
+  <circle class="dot-lo" cx="447" cy="827" r="5"/>
+  <text class="val" x="459" y="831">7.60x</text>
+  <text class="dim" x="511" y="831">74.7 to 567.9 (16T)</text>
+  <text class="lbl" x="210" y="867" text-anchor="end">protein_evo</text>
+  <line class="stem" x1="224" y1="863" x2="446" y2="863"/>
+  <circle class="dot-lo" cx="446" cy="863" r="5"/>
+  <text class="val" x="458" y="867">7.57x</text>
+  <text class="dim" x="510" y="867">34.3 to 259.3 (16T)</text>
+  <text class="lbl" x="210" y="903" text-anchor="end">Tsunami shallow-water SWE</text>
+  <line class="stem" x1="224" y1="899" x2="445" y2="899"/>
+  <circle class="dot-lo" cx="445" cy="899" r="5"/>
+  <text class="val" x="457" y="903">7.54x</text>
+  <text class="dim" x="509" y="903">0.6 to 4.3 (16T)</text>
+  <text class="lbl" x="210" y="939" text-anchor="end">mri_cs</text>
+  <line class="stem" x1="224" y1="935" x2="433" y2="935"/>
+  <circle class="dot-lo" cx="433" cy="935" r="5"/>
+  <text class="val" x="445" y="939">7.14x</text>
+  <text class="dim" x="497" y="939">51.5 to 367.9 (16T)</text>
+  <text class="lbl" x="210" y="975" text-anchor="end">Liquid-biopsy ctDNA caller</text>
+  <line class="stem" x1="224" y1="971" x2="432" y2="971"/>
+  <circle class="dot-lo" cx="432" cy="971" r="5"/>
+  <text class="val" x="444" y="975">7.08x</text>
+  <text class="dim" x="496" y="975">883.1 to 6255.0 (16T)</text>
+  <text class="lbl" x="210" y="1011" text-anchor="end">PME electrostatics + LJ</text>
+  <line class="stem" x1="224" y1="1007" x2="428" y2="1007"/>
+  <circle class="dot-lo" cx="428" cy="1007" r="5"/>
+  <text class="val" x="440" y="1011">6.95x</text>
+  <text class="dim" x="492" y="1011">2.7 to 19.0 (16T)</text>
+  <text class="lbl" x="210" y="1047" text-anchor="end">GATK Pair-HMM (f32[16])</text>
+  <line class="stem" x1="224" y1="1043" x2="425" y2="1043"/>
+  <circle class="dot-lo" cx="425" cy="1043" r="5"/>
+  <text class="val" x="437" y="1047">6.87x</text>
+  <text class="dim" x="489" y="1047">17.8 to 122.3 (16T)</text>
+  <text class="lbl" x="210" y="1083" text-anchor="end">ssm_hyena</text>
+  <line class="stem" x1="224" y1="1079" x2="414" y2="1079"/>
+  <circle class="dot-lo" cx="414" cy="1079" r="5"/>
+  <text class="val" x="426" y="1083">6.50x</text>
+  <text class="dim" x="478" y="1083">1617.3 to 10504.7 (16T)</text>
+  <text class="lbl" x="210" y="1119" text-anchor="end">astar_align</text>
   <line class="stem" x1="224" y1="1115" x2="411" y2="1115"/>
   <circle class="dot-lo" cx="411" cy="1115" r="5"/>
   <text class="val" x="423" y="1119">6.39x</text>
-  <text class="dim" x="475" y="1119">18.1 to 115.8 (16T)</text>
-  <text class="lbl" x="210" y="1155" text-anchor="end">sinkhorn_ot</text>
-  <line class="stem" x1="224" y1="1151" x2="409" y2="1151"/>
-  <circle class="dot-lo" cx="409" cy="1151" r="5"/>
-  <text class="val" x="421" y="1155">6.33x</text>
-  <text class="dim" x="473" y="1155">816.3 to 5163.7 (16T)</text>
-  <text class="lbl" x="210" y="1191" text-anchor="end">sparse_flash</text>
-  <line class="stem" x1="224" y1="1187" x2="404" y2="1187"/>
-  <circle class="dot-lo" cx="404" cy="1187" r="5"/>
-  <text class="val" x="416" y="1191">6.13x</text>
-  <text class="dim" x="468" y="1191">853.5 to 5234.7 (16T)</text>
-  <text class="lbl" x="210" y="1227" text-anchor="end">3D seismic elastic FDTD</text>
-  <line class="stem" x1="224" y1="1223" x2="401" y2="1223"/>
-  <circle class="dot-lo" cx="401" cy="1223" r="5"/>
-  <text class="val" x="413" y="1227">6.04x</text>
-  <text class="dim" x="465" y="1227">0.7 to 4.2 (16T)</text>
-  <text class="lbl" x="210" y="1263" text-anchor="end">2D Rothermel wildfire</text>
-  <line class="stem" x1="224" y1="1259" x2="399" y2="1259"/>
-  <circle class="dot-lo" cx="399" cy="1259" r="5"/>
-  <text class="val" x="411" y="1263">5.97x</text>
-  <text class="dim" x="463" y="1263">1.3 to 7.9 (16T)</text>
-  <text class="lbl" x="210" y="1299" text-anchor="end">3D cardiac monodomain</text>
+  <text class="dim" x="475" y="1119">5.0 to 31.7 (16T)</text>
+  <text class="lbl" x="210" y="1155" text-anchor="end">fmm_nbody</text>
+  <line class="stem" x1="224" y1="1151" x2="411" y2="1151"/>
+  <circle class="dot-lo" cx="411" cy="1151" r="5"/>
+  <text class="val" x="423" y="1155">6.39x</text>
+  <text class="dim" x="475" y="1155">18.1 to 115.8 (16T)</text>
+  <text class="lbl" x="210" y="1191" text-anchor="end">sinkhorn_ot</text>
+  <line class="stem" x1="224" y1="1187" x2="409" y2="1187"/>
+  <circle class="dot-lo" cx="409" cy="1187" r="5"/>
+  <text class="val" x="421" y="1191">6.33x</text>
+  <text class="dim" x="473" y="1191">816.3 to 5163.7 (16T)</text>
+  <text class="lbl" x="210" y="1227" text-anchor="end">sparse_flash</text>
+  <line class="stem" x1="224" y1="1223" x2="404" y2="1223"/>
+  <circle class="dot-lo" cx="404" cy="1223" r="5"/>
+  <text class="val" x="416" y="1227">6.13x</text>
+  <text class="dim" x="468" y="1227">853.5 to 5234.7 (16T)</text>
+  <text class="lbl" x="210" y="1263" text-anchor="end">3D seismic elastic FDTD</text>
+  <line class="stem" x1="224" y1="1259" x2="401" y2="1259"/>
+  <circle class="dot-lo" cx="401" cy="1259" r="5"/>
+  <text class="val" x="413" y="1263">6.04x</text>
+  <text class="dim" x="465" y="1263">0.7 to 4.2 (16T)</text>
+  <text class="lbl" x="210" y="1299" text-anchor="end">2D Rothermel wildfire</text>
   <line class="stem" x1="224" y1="1295" x2="399" y2="1295"/>
   <circle class="dot-lo" cx="399" cy="1295" r="5"/>
   <text class="val" x="411" y="1299">5.97x</text>
-  <text class="dim" x="463" y="1299">3.2 to 19.1 (16T)</text>
-  <text class="lbl" x="210" y="1335" text-anchor="end">rkl2_sts</text>
-  <line class="stem" x1="224" y1="1331" x2="390" y2="1331"/>
-  <circle class="dot-lo" cx="390" cy="1331" r="5"/>
-  <text class="val" x="402" y="1335">5.68x</text>
-  <text class="dim" x="454" y="1335">19.7 to 112.1 (16T)</text>
-  <text class="lbl" x="210" y="1371" text-anchor="end">lowrank_evo</text>
-  <line class="stem" x1="224" y1="1367" x2="379" y2="1367"/>
-  <circle class="dot-lo" cx="379" cy="1367" r="5"/>
-  <text class="val" x="391" y="1371">5.29x</text>
-  <text class="dim" x="443" y="1371">658.8 to 3482.3 (16T)</text>
-  <text class="lbl" x="210" y="1407" text-anchor="end">multigrid_3d</text>
-  <line class="stem" x1="224" y1="1403" x2="377" y2="1403"/>
-  <circle class="dot-lo" cx="377" cy="1403" r="5"/>
-  <text class="val" x="389" y="1407">5.21x</text>
-  <text class="dim" x="441" y="1407">24.9 to 129.8 (16T)</text>
-  <text class="lbl" x="210" y="1443" text-anchor="end">cheb_quantum</text>
-  <line class="stem" x1="224" y1="1439" x2="375" y2="1439"/>
-  <circle class="dot-lo" cx="375" cy="1439" r="5"/>
-  <text class="val" x="387" y="1443">5.15x</text>
-  <text class="dim" x="439" y="1443">10.6 to 54.5 (16T)</text>
-  <text class="lbl" x="210" y="1479" text-anchor="end">climate_gcm</text>
-  <line class="stem" x1="224" y1="1475" x2="338" y2="1475"/>
-  <circle class="dot-lo" cx="338" cy="1475" r="5"/>
-  <text class="val" x="350" y="1479">3.90x</text>
-  <text class="dim" x="402" y="1479">2.3 to 9.1 (16T)</text>
-  <text class="foot" x="24" y="1540">Source: bench/results.csv. Blue dots exceed 8.0x (additional SMT throughput beyond 8 physical cores).</text>
+  <text class="dim" x="463" y="1299">1.3 to 7.9 (16T)</text>
+  <text class="lbl" x="210" y="1335" text-anchor="end">3D cardiac monodomain</text>
+  <line class="stem" x1="224" y1="1331" x2="399" y2="1331"/>
+  <circle class="dot-lo" cx="399" cy="1331" r="5"/>
+  <text class="val" x="411" y="1335">5.97x</text>
+  <text class="dim" x="463" y="1335">3.2 to 19.1 (16T)</text>
+  <text class="lbl" x="210" y="1371" text-anchor="end">rkl2_sts</text>
+  <line class="stem" x1="224" y1="1367" x2="390" y2="1367"/>
+  <circle class="dot-lo" cx="390" cy="1367" r="5"/>
+  <text class="val" x="402" y="1371">5.68x</text>
+  <text class="dim" x="454" y="1371">19.7 to 112.1 (16T)</text>
+  <text class="lbl" x="210" y="1407" text-anchor="end">lowrank_evo</text>
+  <line class="stem" x1="224" y1="1403" x2="379" y2="1403"/>
+  <circle class="dot-lo" cx="379" cy="1403" r="5"/>
+  <text class="val" x="391" y="1407">5.29x</text>
+  <text class="dim" x="443" y="1407">658.8 to 3482.3 (16T)</text>
+  <text class="lbl" x="210" y="1443" text-anchor="end">multigrid_3d</text>
+  <line class="stem" x1="224" y1="1439" x2="377" y2="1439"/>
+  <circle class="dot-lo" cx="377" cy="1439" r="5"/>
+  <text class="val" x="389" y="1443">5.21x</text>
+  <text class="dim" x="441" y="1443">24.9 to 129.8 (16T)</text>
+  <text class="lbl" x="210" y="1479" text-anchor="end">cheb_quantum</text>
+  <line class="stem" x1="224" y1="1475" x2="375" y2="1475"/>
+  <circle class="dot-lo" cx="375" cy="1475" r="5"/>
+  <text class="val" x="387" y="1479">5.15x</text>
+  <text class="dim" x="439" y="1479">10.6 to 54.5 (16T)</text>
+  <text class="lbl" x="210" y="1515" text-anchor="end">climate_gcm</text>
+  <line class="stem" x1="224" y1="1511" x2="338" y2="1511"/>
+  <circle class="dot-lo" cx="338" cy="1511" r="5"/>
+  <text class="val" x="350" y="1515">3.90x</text>
+  <text class="dim" x="402" y="1515">2.3 to 9.1 (16T)</text>
+  <text class="foot" x="24" y="1576">Source: bench/results.csv. Blue dots exceed 8.0x (additional SMT throughput beyond 8 physical cores).</text>
 </svg>
