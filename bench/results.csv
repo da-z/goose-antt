@@ -34,3 +34,4 @@ timestamp,commit,label,cpu,benchmark,unit,threads_mt,t1_median,mt_median,c_t1_me
 2026-12-30T00:44:31Z,d21986b-dirty,wildfire-epi,AMD Ryzen 7 9800X3D 8-Core Processor,epi_seir,G reg-days/s,16,2.910,42.430,2.790,40.750,0.000005100,r_sum=63632.8
 2026-12-30T02:33:45Z,cc26e26-dirty,mri-cs,AMD Ryzen 7 9800X3D 8-Core Processor,mri_cs,M pix-iters/s,16,35.700,254.500,35.600,283.800,0.000000000,sum=64084.9
 2026-12-30T02:44:47Z,241e931-dirty,cryo-em,AMD Ryzen 7 9800X3D 8-Core Processor,cryo_em,G cmp/s,16,26.290,176.220,23.580,196.500,0.000000000,ll_sum=-7857.9
+2026-12-30T02:53:30Z,8717bf4-dirty,protein-evo,AMD Ryzen 7 9800X3D 8-Core Processor,protein_evo,G tri-mac/s,16,26.080,178.290,27.010,164.300,0.000000000,z_sum=215.5

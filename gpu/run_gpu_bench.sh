@@ -13,7 +13,8 @@ echo "=== 1. Compiling idiomatic Goose GPU kernels + AnTT-verified cores ==="
     ./bin/goose-antt compile-gpu gpu/hh_kernels.goose gpu/hh_shaders.goose examples/hodgkin_huxley && \
     ./bin/goose-antt compile-gpu gpu/qchem_kernels.goose gpu/qchem_shaders.goose examples/quantum_chem && \
     ./bin/goose-antt compile-gpu gpu/mri_cs_kernels.goose gpu/mri_cs_shaders.goose examples/mri_cs && \
-    ./bin/goose-antt compile-gpu gpu/cryo_em_kernels.goose gpu/cryo_em_shaders.goose examples/cryo_em)
+    ./bin/goose-antt compile-gpu gpu/cryo_em_kernels.goose gpu/cryo_em_shaders.goose examples/cryo_em && \
+    ./bin/goose-antt compile-gpu gpu/protein_evo_kernels.goose gpu/protein_evo_shaders.goose examples/protein_evo)
 
 echo "=== 2. Building Goose GPU binaries (embed_shader -> Vulkan 1.4 SPIR-V) ==="
 GOOSE_CC=clang "$ROOT/bin/goose" build "$ROOT/gpu/epi_seir_gpu.goose" -o "$BIN/goose_epi_gpu"
@@ -21,6 +22,7 @@ GOOSE_CC=clang "$ROOT/bin/goose" build "$ROOT/gpu/hh_gpu.goose" -o "$BIN/goose_h
 GOOSE_CC=clang "$ROOT/bin/goose" build "$ROOT/gpu/qchem_gpu.goose" -o "$BIN/goose_qchem_gpu"
 GOOSE_CC=clang "$ROOT/bin/goose" build "$ROOT/gpu/mri_cs_gpu.goose" -o "$BIN/goose_mri_cs_gpu"
 GOOSE_CC=clang "$ROOT/bin/goose" build "$ROOT/gpu/cryo_em_gpu.goose" -o "$BIN/goose_cryo_em_gpu"
+GOOSE_CC=clang "$ROOT/bin/goose" build "$ROOT/gpu/protein_evo_gpu.goose" -o "$BIN/goose_protein_evo_gpu"
 
 echo "=== 3. Building CUDA 13.5 baselines (-O3 and -O3 --use_fast_math) ==="
 NVCC="${NVCC:-/opt/cuda/bin/nvcc}"
@@ -32,30 +34,35 @@ NVCC="${NVCC:-/opt/cuda/bin/nvcc}"
 "$NVCC" -O3 -arch=native --use_fast_math "$ROOT/gpu/qchem_cuda.cu" -o "$BIN/cuda_qchem_fm"
 "$NVCC" -O3 -arch=native "$ROOT/gpu/mri_cs_cuda.cu" -lcufft -o "$BIN/cuda_mri_cs"
 "$NVCC" -O3 -arch=native "$ROOT/gpu/cryo_em_cuda.cu" -lcublas -o "$BIN/cuda_cryo_em"
+"$NVCC" -O3 -arch=native "$ROOT/gpu/protein_evo_cuda.cu" -lcublas -o "$BIN/cuda_protein_evo"
 
 echo "=== 4. Running RTX 5080 Head-to-Head Benchmarks ==="
-echo "--- [1/5] Epidemic SEIR (1.05M scenarios x 365 days x 20 iters = 7.65B region-days) ---"
+echo "--- [1/6] Epidemic SEIR (1.05M scenarios x 365 days x 20 iters = 7.65B region-days) ---"
 "$BIN/goose_epi_gpu"
 "$BIN/cuda_epi"
 echo "(with --use_fast_math):"
 "$BIN/cuda_epi_fm"
 
-echo "--- [2/5] Hodgkin-Huxley (262K neurons x 2,000 steps x 4 iters = 2.10B neuron-steps) ---"
+echo "--- [2/6] Hodgkin-Huxley (262K neurons x 2,000 steps x 4 iters = 2.10B neuron-steps) ---"
 "$BIN/goose_hh_gpu"
 "$BIN/cuda_hh"
 echo "(with --use_fast_math):"
 "$BIN/cuda_hh_fm"
 
-echo "--- [3/5] Quantum Chemistry Boys F_0..F_4 (67.1M quartets x 20 iters = 1.34B quartets) ---"
+echo "--- [3/6] Quantum Chemistry Boys F_0..F_4 (67.1M quartets x 20 iters = 1.34B quartets) ---"
 "$BIN/goose_qchem_gpu"
 "$BIN/cuda_qchem"
 echo "(with --use_fast_math):"
 "$BIN/cuda_qchem_fm"
 
-echo "--- [4/5] Compressed Sensing MRI FISTA (512x512, 4x accel, 32 iters, vs NVIDIA cuFFT) ---"
+echo "--- [4/6] Compressed Sensing MRI FISTA (512x512, 4x accel, 32 iters, vs NVIDIA cuFFT) ---"
 "$BIN/goose_mri_cs_gpu"
 "$BIN/cuda_mri_cs"
 
-echo "--- [5/5] Cryo-EM 3D Orientation Matching (16K particles x 1K refs x 256 shells, vs cuBLAS) ---"
+echo "--- [5/6] Cryo-EM 3D Orientation Matching (16K particles x 1K refs x 256 shells, vs cuBLAS) ---"
 "$BIN/goose_cryo_em_gpu"
 "$BIN/cuda_cryo_em"
+
+echo "--- [6/6] AlphaFold2/3 Evoformer Triangle Update (N=256, C=128 = 2.15B MACs, vs cuBLAS) ---"
+"$BIN/goose_protein_evo_gpu"
+"$BIN/cuda_protein_evo"
