@@ -344,8 +344,8 @@ static void     (*p_vkCmdPipelineBarrier)(VkCommandBuffer, VkFlags, VkFlags, VkF
 static VkResult (*p_vkQueueSubmit)(VkQueue, uint32_t, const VkSubmitInfo*, VkFence);
 static VkResult (*p_vkQueueWaitIdle)(VkQueue);
 
-#define MAX_BUFS 2048
-#define MAX_PIPES 2048
+#define MAX_BUFS 4096
+#define MAX_PIPES 4096
 
 typedef struct {
     VkBuffer buf;
