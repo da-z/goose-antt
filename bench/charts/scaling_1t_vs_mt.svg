@@ -94,10 +94,10 @@
   <text class="val" x="510" y="435">8.19x</text>
   <text class="dim" x="562" y="435">2.3 to 18.7 (16T)</text>
   <text class="lbl" x="210" y="471" text-anchor="end">Long-read WFA2 affine-gap</text>
-  <line class="stem" x1="224" y1="467" x2="488" y2="467"/>
-  <circle class="dot-lo" cx="488" cy="467" r="5"/>
-  <text class="val" x="500" y="471">7.87x</text>
-  <text class="dim" x="552" y="471">276.8 to 2178.5 (16T)</text>
+  <line class="stem" x1="224" y1="467" x2="485" y2="467"/>
+  <circle class="dot-lo" cx="485" cy="467" r="5"/>
+  <text class="val" x="497" y="471">7.78x</text>
+  <text class="dim" x="549" y="471">652.0 to 5074.8 (16T)</text>
   <text class="lbl" x="210" y="507" text-anchor="end">Hodgkin-Huxley (f32[16])</text>
   <line class="stem" x1="224" y1="503" x2="479" y2="503"/>
   <circle class="dot-lo" cx="479" cy="503" r="5"/>

@@ -54,7 +54,7 @@ inline fn lcp_extend_u64(
     h_in: i64,
     v_in: i64,
 ) -> i64
-    requires h_in >= 0 && v_in >= 0
+    requires h_in >= 0 && v_in >= 0 && h_in <= t.len && v_in <= q.len
 {
     var h = h_in;
     var v = v_in;
@@ -76,9 +76,42 @@ inline fn lcp_extend_u64(
     return h;
 }
 
+// Branchless 16-diagonal AVX-512 affine-gap wavefront update (`checkfree`, 0 gathers).
+// Calls verified `wfa_next_i`, `wfa_next_d`, `wfa_next_m` directly inside `simd for l in 16`.
+checkfree inline fn wfa_update_block16(
+    m_x: const i32[:],
+    m_o: const i32[:],
+    i_e: const i32[:],
+    d_e: const i32[:],
+    i_out: i32[:],
+    d_out: i32[:],
+    m_out: i32[:],
+)
+    requires m_x.len >= 18 && m_o.len >= 18 && i_e.len >= 18 && d_e.len >= 18
+        && i_out.len >= 16 && d_out.len >= 16 && m_out.len >= 16
+{
+    var iv16: i32[16] = [WFA_NEG; 16];
+    var dv16: i32[16] = [WFA_NEG; 16];
+    var mv16: i32[16] = [WFA_NEG; 16];
+    simd for l in 16 {
+        let iv = wfa_next_i(m_o[l], i_e[l]);
+        let dv = wfa_next_d(m_o[l + 2], d_e[l + 2]);
+        let mv = wfa_next_m(m_x[l + 1], iv, dv);
+        iv16[l] = iv;
+        dv16[l] = dv;
+        mv16[l] = mv;
+    }
+    for l in 0..16 {
+        i_out[l] = iv16[l];
+        d_out[l] = dv16[l];
+        m_out[l] = mv16[l];
+    }
+}
+
 // Exact WFA2 affine-gap alignment returning the optimal penalty score `s`.
-// Uses caller-owned ring-buffered wavefront slices (16 score slots x 128 diagonals = 2048)
-// and 16-diagonal AVX-512 `simd for l in 16` next-wavefront updates.
+// Uses an 8-slot even-score ring buffer (gcd(4,6,2)=2 -> step s += 2),
+// sentinel-padded [lo_k..hi_k] slices for branchless 16-diagonal AVX-512
+// updates, and 64-bit word-parallel `ctz` LCP extension.
 fn wfa2_align_score(
     q: const u8[:],
     t: const u8[:],
@@ -86,6 +119,9 @@ fn wfa2_align_score(
     M: distinct i32[:],
     I: distinct i32[:],
     D: distinct i32[:],
+    neg_slot: distinct const i32[:],
+    dirty_lo: i64&,
+    dirty_hi: i64&,
 ) -> i64 {
     let n = t.len;
     let m = q.len;
@@ -93,38 +129,52 @@ fn wfa2_align_score(
     let half: i64 = 64;
     let stride: i64 = 128; // diagonals [-64, +63]
 
-    // Track active diagonal bounds [s_lo[slot], s_hi[slot]] per ring-buffer slot (0 memset!).
-    var s_lo: i64[16] = [1; 16];
-    var s_hi: i64[16] = [-1; 16];
+    // 8 ring slots for even scores s = 2*idx (slot = (s >> 1) & 7).
+    var s_lo: i64[8] = [1; 8];
+    var s_hi: i64[8] = [-1; 8];
+
+    // Clear only the diagonal range touched by the previous read across the 8 slots.
+    let cl_lo = dirty_lo;
+    let cl_hi = dirty_hi;
+    if cl_lo < cl_hi {
+        for sl in 0..8 {
+            let base = sl * stride;
+            for z in cl_lo..cl_hi {
+                M[base + z] = WFA_NEG;
+                I[base + z] = WFA_NEG;
+                D[base + z] = WFA_NEG;
+            }
+        }
+    }
+    var min_written: i64 = half;
+    var max_written: i64 = half + 1;
 
     let h0 = lcp_extend_u64(q, t, 0, 0);
     M[half] = h0 as! i32;
-    I[half] = WFA_NEG;
-    D[half] = WFA_NEG;
     s_lo[0] = 0;
     s_hi[0] = 0;
-    if target_k == 0 && h0 >= n { return 0; }
+    if target_k == 0 && h0 >= n {
+        dirty_lo = min_written;
+        dirty_hi = max_written;
+        return 0;
+    }
 
-    var lo_k: i64 = 0;
-    var hi_k: i64 = 0;
-
-    for s in 1..max_s + 1 {
-        let cur_slot = s & 15;
+    var s: i64 = 2;
+    while s <= max_s {
+        let cur_slot = (s >> 1) & 7;
         let cur = cur_slot * stride;
-        let sx_slot = (s - PEN_X) & 15;
-        let so_slot = (s - PEN_O - PEN_E) & 15;
-        let se_slot = (s - PEN_E) & 15;
-        let sx = sx_slot * stride;
-        let so = so_slot * stride;
-        let se = se_slot * stride;
+        let sx_slot = ((s - PEN_X) >> 1) & 7;
+        let so_slot = ((s - PEN_O - PEN_E) >> 1) & 7;
+        let se_slot = ((s - PEN_E) >> 1) & 7;
 
         let has_x = s >= PEN_X && s_lo[sx_slot] <= s_hi[sx_slot];
         let has_o = s >= PEN_O + PEN_E && s_lo[so_slot] <= s_hi[so_slot];
-        let has_e = s >= PEN_E && s_lo[se_slot] <= s_hi[se_slot];
+        let has_e = s >= PEN_O + 2 * PEN_E && s_lo[se_slot] <= s_hi[se_slot];
 
         if !(has_x || has_o || has_e) {
             s_lo[cur_slot] = 1;
             s_hi[cur_slot] = -1;
+            s += 2;
             continue;
         }
 
@@ -142,76 +192,49 @@ fn wfa2_align_score(
             if s_lo[se_slot] - 1 < next_lo { next_lo = s_lo[se_slot] - 1; }
             if s_hi[se_slot] + 1 > next_hi { next_hi = s_hi[se_slot] + 1; }
         }
-        lo_k = max(next_lo, -half + 2);
-        hi_k = min(next_hi, half - 2);
+        let lo_k = max(next_lo, -half + 4);
+        let hi_k = min(next_hi, half - 20);
         s_lo[cur_slot] = lo_k;
         s_hi[cur_slot] = hi_k;
 
-        let x_lo = if has_x { half + s_lo[sx_slot] } else { 1000 };
-        let x_hi = if has_x { half + s_hi[sx_slot] } else { -1000 };
-        let o_lo = if has_o { half + s_lo[so_slot] } else { 1000 };
-        let o_hi = if has_o { half + s_hi[so_slot] } else { -1000 };
-        let e_lo = if has_e { half + s_lo[se_slot] } else { 1000 };
-        let e_hi = if has_e { half + s_hi[se_slot] } else { -1000 };
-
-        // 16-diagonal vectorized AVX-512 wavefront update over [lo_k..hi_k]
         let k_start = half + lo_k;
         let k_end = half + hi_k + 1;
+        if k_start < min_written { min_written = k_start; }
+        if k_end > max_written { max_written = k_end; }
+
+        // Clear 4 left sentinels for current slot (covers max widening across 8 score steps)
+        for z in k_start - 4 .. k_start {
+            M[cur + z] = WFA_NEG;
+            I[cur + z] = WFA_NEG;
+            D[cur + z] = WFA_NEG;
+        }
+
+        // Point inactive parent slots to the all-WFA_NEG read-only slice
+        let m_x_base = if has_x { M[sx_slot * stride .. (sx_slot + 1) * stride] } else { neg_slot };
+        let m_o_base = if has_o { M[so_slot * stride .. (so_slot + 1) * stride] } else { neg_slot };
+        let i_e_base = if has_e { I[se_slot * stride .. (se_slot + 1) * stride] } else { neg_slot };
+        let d_e_base = if has_e { D[se_slot * stride .. (se_slot + 1) * stride] } else { neg_slot };
+
+        // Always vectorize in 16-diagonal AVX-512 chunks (zero scalar tail!)
         var k = k_start;
-        while k + 16 <= k_end {
-            var iv16: i32[16] = [WFA_NEG; 16];
-            var dv16: i32[16] = [WFA_NEG; 16];
-            var mv16: i32[16] = [WFA_NEG; 16];
-            simd for l in 16 {
-                let dk = k + l;
-                let km1 = dk - 1;
-                let kp1 = dk + 1;
-                let mo_i = if km1 >= o_lo && km1 <= o_hi { M[so + km1] } else { WFA_NEG };
-                let ie = if km1 >= e_lo && km1 <= e_hi { I[se + km1] } else { WFA_NEG };
-                let iv_raw = if mo_i >= ie { mo_i } else { ie };
-                let iv = if iv_raw >= 0 { iv_raw + 1 } else { WFA_NEG };
-
-                let mo_d = if kp1 >= o_lo && kp1 <= o_hi { M[so + kp1] } else { WFA_NEG };
-                let de = if kp1 >= e_lo && kp1 <= e_hi { D[se + kp1] } else { WFA_NEG };
-                let dv = if mo_d >= de { mo_d } else { de };
-
-                let mx_raw = if dk >= x_lo && dk <= x_hi { M[sx + dk] } else { WFA_NEG };
-                let mx = if mx_raw >= 0 { mx_raw + 1 } else { WFA_NEG };
-                let id_m = if iv >= dv { iv } else { dv };
-                let mv = if mx >= id_m { mx } else { id_m };
-
-                iv16[l] = iv;
-                dv16[l] = dv;
-                mv16[l] = mv;
-            }
-            for l in 0..16 {
-                I[cur + k + l] = iv16[l];
-                D[cur + k + l] = dv16[l];
-                M[cur + k + l] = mv16[l];
-            }
+        while k < k_end {
+            wfa_update_block16(
+                m_x_base[k - 1 .. k + 17],
+                m_o_base[k - 1 .. k + 17],
+                i_e_base[k - 1 .. k + 17],
+                d_e_base[k - 1 .. k + 17],
+                I[cur + k .. cur + k + 16],
+                D[cur + k .. cur + k + 16],
+                M[cur + k .. cur + k + 16],
+            );
             k += 16;
         }
-        while k < k_end {
-            let km1 = k - 1;
-            let kp1 = k + 1;
-            let mo_i = if km1 >= o_lo && km1 <= o_hi { M[so + km1] } else { WFA_NEG };
-            let ie = if km1 >= e_lo && km1 <= e_hi { I[se + km1] } else { WFA_NEG };
-            let iv_raw = if mo_i >= ie { mo_i } else { ie };
-            let iv = if iv_raw >= 0 { iv_raw + 1 } else { WFA_NEG };
-
-            let mo_d = if kp1 >= o_lo && kp1 <= o_hi { M[so + kp1] } else { WFA_NEG };
-            let de = if kp1 >= e_lo && kp1 <= e_hi { D[se + kp1] } else { WFA_NEG };
-            let dv = if mo_d >= de { mo_d } else { de };
-
-            let mx_raw = if k >= x_lo && k <= x_hi { M[sx + k] } else { WFA_NEG };
-            let mx = if mx_raw >= 0 { mx_raw + 1 } else { WFA_NEG };
-            let id_m = if iv >= dv { iv } else { dv };
-            let mv = if mx >= id_m { mx } else { id_m };
-
-            I[cur + k] = iv;
-            D[cur + k] = dv;
-            M[cur + k] = mv;
-            k += 1;
+        // Clear any overshoot past k_end + 4 right sentinels so future slots read clean WFA_NEG
+        let clear_hi = max(k, k_end + 4);
+        for z in k_end .. clear_hi {
+            M[cur + z] = WFA_NEG;
+            I[cur + z] = WFA_NEG;
+            D[cur + z] = WFA_NEG;
         }
 
         // LCP extension along active diagonals
@@ -224,12 +247,17 @@ fn wfa2_align_score(
                     let h2 = lcp_extend_u64(q, t, h, v);
                     M[cur + dk] = h2 as! i32;
                     if diag == target_k && h2 >= n {
+                        dirty_lo = min_written;
+                        dirty_hi = max_written;
                         return s;
                     }
                 }
             }
         }
+        s += 2;
     }
+    dirty_lo = min_written;
+    dirty_hi = max_written;
     return max_s;
 }
 
@@ -352,14 +380,17 @@ fn main() {
     }
 
     // Validate exact WFA2 score against O(n^2) Gotoh affine-gap DP on first 8 reads (256-bp prefix).
-    var ref_M: i32[>..] = []; ref_M.resize(2048, WFA_NEG);
-    var ref_I: i32[>..] = []; ref_I.resize(2048, WFA_NEG);
-    var ref_D: i32[>..] = []; ref_D.resize(2048, WFA_NEG);
+    var neg_slot: i32[>..] = []; neg_slot.resize(128, WFA_NEG);
+    var ref_M: i32[>..] = []; ref_M.resize(1024, WFA_NEG);
+    var ref_I: i32[>..] = []; ref_I.resize(1024, WFA_NEG);
+    var ref_D: i32[>..] = []; ref_D.resize(1024, WFA_NEG);
+    var ref_dlo: i64 = 0;
+    var ref_dhi: i64 = 0;
     for r in 0..8 {
         let base = r * read_len;
         let qsub = q_buf[base..base + 256];
         let tsub = t_buf[base..base + 256];
-        let s_wfa = wfa2_align_score(qsub, tsub, 200, ref_M, ref_I, ref_D);
+        let s_wfa = wfa2_align_score(qsub, tsub, 200, ref_M, ref_I, ref_D, neg_slot, ref_dlo, ref_dhi);
         let s_got = gotoh_ref(qsub, tsub);
         if s_wfa != s_got { exit(10); }
     }
@@ -385,9 +416,9 @@ fn main() {
     let n_workers = min(hardware_threads(), 16);
     var w_wfa: i64[>..] = []; w_wfa.resize(n_workers, 0);
     var w_chn: i64[>..] = []; w_chn.resize(n_workers, 0);
-    var w_M: i32[>..] = []; w_M.resize(n_workers * 2048, WFA_NEG);
-    var w_I: i32[>..] = []; w_I.resize(n_workers * 2048, WFA_NEG);
-    var w_D: i32[>..] = []; w_D.resize(n_workers * 2048, WFA_NEG);
+    var w_M: i32[>..] = []; w_M.resize(n_workers * 1024, WFA_NEG);
+    var w_I: i32[>..] = []; w_I.resize(n_workers * 1024, WFA_NEG);
+    var w_D: i32[>..] = []; w_D.resize(n_workers * 1024, WFA_NEG);
 
     // 1. WFA2 affine-gap long-read benchmark
     let t0 = clock();
@@ -398,9 +429,11 @@ fn main() {
         let my_I = w_I.chunk(w, n_workers);
         let my_D = w_D.chunk(w, n_workers);
         var ssum: i64 = 0;
+        var dlo: i64 = 0;
+        var dhi: i64 = 0;
         for r in r0..r1 {
             let base = (r % tile_reads) * read_len;
-            ssum += wfa2_align_score(q_buf[base..base + read_len], t_buf[base..base + read_len], 200, my_M, my_I, my_D);
+            ssum += wfa2_align_score(q_buf[base..base + read_len], t_buf[base..base + read_len], 200, my_M, my_I, my_D, neg_slot, dlo, dhi);
         }
         w_wfa[w] = ssum;
     }
