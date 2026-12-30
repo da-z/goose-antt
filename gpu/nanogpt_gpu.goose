@@ -2,8 +2,8 @@
 //
 // Complete character-level Pre-LN Transformer Language Model trained end-to-end on
 // Karpathy's Tiny Shakespeare dataset (1.11M chars, V=65) directly on the RTX 5080.
-// Built on top of `examples/goose_torch/` (`gpu/torch_verified_glsl.goose` emitted
-// by `goose-antt emit-gpu` from AnTT-verified kernels):
+// Built from idiomatic Goose GPU kernels (`gpu/nanogpt_kernels.goose`) +
+// `examples/goose_torch/` compiled to Vulkan 1.4 SPIR-V via `goose-antt compile-gpu`:
 //   - gt_rmsnorm_denom : pole-free RMSNorm denominator
 //   - gt_causal_mask   : exact zero future-token leakage in self-attention
 //   - gt_softmax_shift : overflow-free max-shifted softmax

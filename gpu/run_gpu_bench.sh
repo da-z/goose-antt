@@ -8,9 +8,10 @@ mkdir -p "$BIN"
 trap 'rm -rf "$BIN"' EXIT
 
 echo "=== 1. Compiling idiomatic Goose GPU kernels + AnTT-verified cores ==="
-"$ROOT/bin/goose-antt" compile-gpu "$ROOT/gpu/epi_seir_kernels.goose" "$ROOT/gpu/epi_seir_shaders.goose" "$ROOT/examples/epi_seir"
-"$ROOT/bin/goose-antt" emit-gpu "$ROOT/examples/hodgkin_huxley" "$ROOT/gpu/hh_verified_glsl.goose"
-"$ROOT/bin/goose-antt" emit-gpu "$ROOT/examples/quantum_chem" "$ROOT/gpu/qchem_verified_glsl.goose"
+(cd "$ROOT" && \
+    ./bin/goose-antt compile-gpu gpu/epi_seir_kernels.goose gpu/epi_seir_shaders.goose examples/epi_seir && \
+    ./bin/goose-antt compile-gpu gpu/hh_kernels.goose gpu/hh_shaders.goose examples/hodgkin_huxley && \
+    ./bin/goose-antt compile-gpu gpu/qchem_kernels.goose gpu/qchem_shaders.goose examples/quantum_chem)
 
 echo "=== 2. Building Goose GPU binaries (embed_shader -> Vulkan 1.4 SPIR-V) ==="
 GOOSE_CC=clang "$ROOT/bin/goose" build "$ROOT/gpu/epi_seir_gpu.goose" -o "$BIN/goose_epi_gpu"

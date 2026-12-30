@@ -89,7 +89,7 @@ recursive fn expr_is_uint(pool: const AstPool&, eid: i64, uint_vars: const Sym[:
     if e.kind == EX_CALL && e.a != NO_ID && pool.exprs[e.a].kind == EX_IDENT {
         let cname = sym_str(pool.arena, pool.exprs[e.a].sym);
         return cname == "gpu_wg_x" || cname == "gpu_wg_y" || cname == "gpu_wg_z"
-            || cname == "gpu_lx" || cname == "gpu_ly" || cname == "gpu_gid_x";
+            || cname == "gpu_lx" || cname == "gpu_ly" || cname == "gpu_gid_x" || cname == "gpu_gid_y";
     }
     if e.kind == EX_BINARY {
         let op = sym_str(pool.arena, e.sym);
@@ -216,6 +216,7 @@ recursive fn emit_glsl_expr(
         if cname == "gpu_lx" && e.list_len == 0 { format(out, "gl_LocalInvocationID.x"); return true; }
         if cname == "gpu_ly" && e.list_len == 0 { format(out, "gl_LocalInvocationID.y"); return true; }
         if cname == "gpu_gid_x" && e.list_len == 0 { format(out, "gl_GlobalInvocationID.x"); return true; }
+        if cname == "gpu_gid_y" && e.list_len == 0 { format(out, "gl_GlobalInvocationID.y"); return true; }
         // Vec4 operators
         if (cname == "vec4_add" || cname == "vec4_sub" || cname == "vec4_mul" || cname == "vec4_div" || cname == "vec4_scale") && e.list_len == 2 {
             let op = if cname == "vec4_add" { " + " }

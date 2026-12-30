@@ -1,8 +1,9 @@
 // AnTT-Verified Goose GPU Engine: Metapopulation SEIR Ensemble (RTX 5080 Vulkan 1.4 SPIR-V).
 //
-// Embeds the exact GLSL 450 kernels emitted by `goose-antt emit-gpu examples/epi_seir`
-// (sealed by `antt-core --kernel proved` with zero axioms) into a Vulkan 1.4 SPIR-V
-// compute shader via Goose's built-in `embed_shader("comp", ...)`.
+// Uses `gpu/epi_seir_shaders.goose`, compiled directly from idiomatic Goose
+// (`gpu/epi_seir_kernels.goose`) and the AnTT-verified `examples/epi_seir` core
+// (`antt-core --kernel proved`, zero axioms) via `goose-antt compile-gpu`.
+// Zero hand-written GLSL.
 //
 // Runs 1,048,576 independent scenarios x 365 days = 382.7M region-days on GPU,
 // with 2-way Montgomery batch inversion per thread (1 reciprocal per 2 scenarios/day).

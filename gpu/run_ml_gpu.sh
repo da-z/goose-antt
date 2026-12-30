@@ -18,8 +18,9 @@ if [ ! -f "/tmp/opencode/shakespeare/input.txt" ]; then
 fi
 
 echo "=== 2. Compiling idiomatic Goose GPU kernels + AnTT-verified cores to SPIR-V ==="
-"$ROOT/bin/goose-antt" emit-gpu "$ROOT/examples/goose_torch" "$ROOT/gpu/torch_verified_glsl.goose"
-"$ROOT/bin/goose-antt" compile-gpu "$ROOT/gpu/nanogpt_kernels.goose" "$ROOT/gpu/nanogpt_shaders.goose" "$ROOT/examples/goose_torch"
+(cd "$ROOT" && \
+    ./bin/goose-antt compile-gpu gpu/mnist_kernels.goose gpu/mnist_shaders.goose examples/goose_torch && \
+    ./bin/goose-antt compile-gpu gpu/nanogpt_kernels.goose gpu/nanogpt_shaders.goose examples/goose_torch)
 
 echo "=== 3. Building & training MNIST (60K train, 10K test) on GPU ==="
 GOOSE_CC=clang "$ROOT/bin/goose" build "$ROOT/gpu/mnist_train_gpu.goose" -o "$BIN/mnist_gpu"

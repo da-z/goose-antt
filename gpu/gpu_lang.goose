@@ -77,6 +77,7 @@ fn gpu_wg_z() -> u32 { return 0; }
 fn gpu_lx() -> u32 { return 0; }
 fn gpu_ly() -> u32 { return 0; }
 fn gpu_gid_x() -> u32 { return 0; }
+fn gpu_gid_y() -> u32 { return 0; }
 fn gpu_barrier() {}
 
 // Scalar GPU math intrinsics (lowered to GLSL 450 built-ins)
