@@ -14,7 +14,7 @@ Standard CSR Power Iteration (as in `scipy.sparse` and NVIDIA `cuSPARSE` `cuspar
 ## Benchmarks ($V = 262{,}144$, $E = 4{,}194{,}304$, $Q = 16$, certified L1 error `0.20%`)
 
 - **CPU (`main.goose`)**: **`881.58 G eff-edges/s`** (1T, **106.1×** vs SciPy 1.18.1, **20.2×** vs C11 1T) and **`8,925.18 G eff-edges/s`** (`0.48 ms/batch`, 16T, **10.12×** scaling, **1,074× faster than SciPy 1.18.1 CSR SpMM** `516.98 ms` and **29.03× faster than 16T C11** `307.49 G`).
-- **GPU (`gpu/ppr_push_kernels.goose`)**: 4 pure-Goose Vulkan 1.4 SPIR-V shaders (zero hand-written GLSL, zero atomics, zero host sync) achieving **`6,776.76 G eff-edges/s`** (`0.6338 ms/batch`, `mass = 15.965 / 16.0`, `l1_err = 0.0022`) — **19.00× faster than NVIDIA cuSPARSE `cusparseSpMM` CSR** (`12.044 ms/batch`, `356.60 G edges/s`).
+- **GPU (`gpu/ppr_push_kernels.goose`)**: 4 pure-Goose Vulkan 1.4 SPIR-V shaders (zero hand-written GLSL, zero atomics, zero host sync) achieving **`6,415.49 G eff-edges/s`** (`0.6695 ms/batch`, `mass = 15.965 / 16.0`, `l1_err = 0.0022`) — **17.99× faster than NVIDIA cuSPARSE `cusparseSpMM` CSR** (`12.044 ms/batch`, `356.60 G edges/s`).
 
 ## Formally Verified Contracts (`ppr_core.goose` / `proofs/Lib.antt`)
 
