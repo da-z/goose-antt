@@ -29,6 +29,7 @@ fn glsl_scalar_type(pool: const AstPool&, ty_id: i64) -> const u8[:], bool {
     if name == "u32" { return "uint", true; }
     if name == "bool" { return "bool", true; }
     if name == "Vec4" { return "vec4", true; }
+    if name == "UVec4" { return "uvec4", true; }
     if name == "F16" { return "float16_t", true; }
     if name == "CoopMatA" { return "coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseA>", true; }
     if name == "CoopMatB" { return "coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseB>", true; }

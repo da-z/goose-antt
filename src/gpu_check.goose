@@ -66,6 +66,7 @@ fn smem_elem_bytes(pool: const AstPool&, ty_id: i64) -> i64 {
     if name == "f16" || name == "F16" { return 2; }
     if name == "f64" || name == "i64" || name == "u64" { return 8; }
     if name == "Vec4" { return 16; }
+    if name == "UVec4" { return 16; }
     return 4;
 }
 
