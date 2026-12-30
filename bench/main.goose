@@ -22,7 +22,7 @@ import charts;
 extern fn exec_cmd(cmd: const u8[:], buf: u8[:], out_len: i64&) -> i64 = "goose_exec_cmd";
 
 const RESULTS_PATH = "bench/results.csv";
-const BUILD_DIR = "/tmp/opencode/goose-bench-bin";
+const BUILD_DIR = "/tmp/goose-antt/goose-bench-bin";
 const PARETO_TOL: f64 = 0.02;
 const ERR_EPS: f64 = 1.0e-12;
 

@@ -47,7 +47,7 @@ Run `./bin/goose-antt fuzz examples/<pkg> --max-mutants 16` after every new proo
 
 - **Static spec lint** (`audit` and `fuzz`): Flags unconstrained parameters in `requires-antt`, bare `IsFinite result` postconditions, and contracted functions never called outside `verify_kernels()`.
 - **Boundary fuzzer** (`fuzz`): Compiles and runs 4,096 adversarial IEEE 754 boundary and random samples through each scalar `f32` contracted kernel, checking for `NaN`/`Inf` outputs and printing the empirical `[min, max]` range to spot over-loose `ensures-antt` bounds.
-- **AnTT mutation fuzzer** (`fuzz`): Copies the package into `/tmp/opencode/`, systematically mutates operators (`+`, `-`, `*`, `/`, `<`, `<=`, `>`, `>=`, `==`) inside contracted functions one site at a time, and re-runs `antt check`. Every mutant should be **killed**; any **survived** mutant points directly to a weak postcondition or vacuous precondition.
+- **AnTT mutation fuzzer** (`fuzz`): Copies the package into `/tmp/goose-antt/`, systematically mutates operators (`+`, `-`, `*`, `/`, `<`, `<=`, `>`, `>=`, `==`) inside contracted functions one site at a time, and re-runs `antt check`. Every mutant should be **killed**; any **survived** mutant points directly to a weak postcondition or vacuous precondition.
 
 ## Goose Performance Playbook
 

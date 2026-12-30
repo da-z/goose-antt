@@ -51,8 +51,8 @@ fn make_param(n: i64, std_dev: f32, init_val: f32, wd: f32, lr: f32, g_adam_bc: 
 
 fn main() {
     var text: u8[>..] = [];
-    if !read_file("/tmp/opencode/shakespeare/input.txt", text) || text.len < 10000 {
-        print("nanogpt_gpu: failed to read /tmp/opencode/shakespeare/input.txt");
+    if !read_file("/tmp/goose-antt/shakespeare/input.txt", text) || text.len < 10000 {
+        print("nanogpt_gpu: failed to read /tmp/goose-antt/shakespeare/input.txt");
         exit(1);
     }
 

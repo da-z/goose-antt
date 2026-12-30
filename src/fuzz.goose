@@ -377,7 +377,7 @@ fn collect_mutants_in_fn(
 }
 
 // Rewrite relative `../../../` mount paths in specs/antt-project.json to absolute
-// paths rooted at `pkg_dir/specs` so a temp copy in /tmp/opencode resolves cleanly.
+// paths rooted at `pkg_dir/specs` so a temp copy in /tmp/goose-antt resolves cleanly.
 fn rewrite_specs_mounts(pkg_dir: const u8[:], tmp_dir: const u8[:]) -> bool {
     var src_json: u8[>..] = [];
     format(src_json, pkg_dir, "/specs/antt-project.json");
@@ -498,13 +498,15 @@ fn run_boundary_fuzzer(
     var bin_path: u8[>..] = [];
     var core_dst: u8[>..] = [];
     var core_src: u8[>..] = [];
-    format(drv_path, "/tmp/opencode/ga_bfuzz_", sym_str(m.arena, m.name), ".goose");
-    format(bin_path, "/tmp/opencode/ga_bfuzz_", sym_str(m.arena, m.name));
-    format(core_dst, "/tmp/opencode/", core_rel);
+    format(drv_path, "/tmp/goose-antt/ga_bfuzz_", sym_str(m.arena, m.name), ".goose");
+    format(bin_path, "/tmp/goose-antt/ga_bfuzz_", sym_str(m.arena, m.name));
+    format(core_dst, "/tmp/goose-antt/", core_rel);
     join_norm_path(pkg_dir, core_rel, core_src);
 
     var core_bytes: u8[>..] = [];
     if !read_file(core_src, core_bytes) { return; }
+    var mk_out: u8[>..] = [];
+    let _ = run_shell_cmd("mkdir -p /tmp/goose-antt", mk_out);
     let _ = write_file_atomic(core_dst, core_bytes);
     let _ = write_file_atomic(drv_path, drv);
 
@@ -609,9 +611,9 @@ fn fuzz_package(
         return true;
     }
 
-    // Copy package to /tmp/opencode/ga_fuzz_<name>
+    // Copy package to /tmp/goose-antt/ga_fuzz_<name>
     var tmp_dir: u8[>..] = [];
-    format(tmp_dir, "/tmp/opencode/ga_fuzz_", sym_str(m.arena, m.name));
+    format(tmp_dir, "/tmp/goose-antt/ga_fuzz_", sym_str(m.arena, m.name));
     var cp_cmd: u8[>..] = [];
     format(cp_cmd, "rm -rf ");
     sh_quote(cp_cmd, tmp_dir);

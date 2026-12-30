@@ -3,18 +3,19 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BIN="/tmp/opencode/goose-ml-bin"
-mkdir -p "$BIN" /tmp/opencode/mnist /tmp/opencode/shakespeare
+DATA_DIR="${GOOSE_DATA_DIR:-/tmp/goose-antt}"
+BIN="$DATA_DIR/goose-ml-bin"
+mkdir -p "$BIN" "$DATA_DIR/mnist" "$DATA_DIR/shakespeare"
 trap 'rm -rf "$BIN"' EXIT
 
-echo "=== 1. Ensuring official MNIST & Tiny Shakespeare datasets in /tmp/opencode ==="
+echo "=== 1. Ensuring official MNIST & Tiny Shakespeare datasets in $DATA_DIR ==="
 for f in train-images-idx3-ubyte.gz train-labels-idx1-ubyte.gz t10k-images-idx3-ubyte.gz t10k-labels-idx1-ubyte.gz; do
-    if [ ! -f "/tmp/opencode/mnist/${f%.gz}" ]; then
-        curl -fsSL "https://storage.googleapis.com/cvdf-datasets/mnist/$f" | gunzip > "/tmp/opencode/mnist/${f%.gz}"
+    if [ ! -f "$DATA_DIR/mnist/${f%.gz}" ]; then
+        curl -fsSL "https://storage.googleapis.com/cvdf-datasets/mnist/$f" | gunzip > "$DATA_DIR/mnist/${f%.gz}"
     fi
 done
-if [ ! -f "/tmp/opencode/shakespeare/input.txt" ]; then
-    curl -fsSL "https://raw.githubusercontent.com/karpathy/char-rnn/master/data/tinyshakespeare/input.txt" -o /tmp/opencode/shakespeare/input.txt
+if [ ! -f "$DATA_DIR/shakespeare/input.txt" ]; then
+    curl -fsSL "https://raw.githubusercontent.com/karpathy/char-rnn/master/data/tinyshakespeare/input.txt" -o "$DATA_DIR/shakespeare/input.txt"
 fi
 
 echo "=== 2. Compiling idiomatic Goose GPU kernels + AnTT-verified cores to SPIR-V ==="

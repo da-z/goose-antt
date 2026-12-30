@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Reproducible upstream SOTA benchmark runner (Tier 2).
-# Clones official upstream SOTA libraries into /tmp/opencode/sota-src, builds
+# Clones official upstream SOTA libraries into /tmp/goose-antt/sota-src, builds
 # them natively with -O3 -march=native, and compares them head-to-head against
 # our verified pure-Goose engines on identical inputs and checksums.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-SOTA_DIR="${SOTA_DIR:-/tmp/opencode/sota-src}"
-BIN_DIR="${BIN_DIR:-/tmp/opencode/sota-bin}"
+SOTA_DIR="${SOTA_DIR:-/tmp/goose-antt/sota-src}"
+BIN_DIR="${BIN_DIR:-/tmp/goose-antt/sota-bin}"
 mkdir -p "$SOTA_DIR" "$BIN_DIR"
 
 echo "=== 1. Building upstream SOTA libraries in $SOTA_DIR ==="

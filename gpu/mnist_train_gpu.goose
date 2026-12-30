@@ -58,12 +58,12 @@ fn main() {
     var y_train: u32[>..] = [];
     var x_test: f32[>..] = [];
     var y_test: u32[>..] = [];
-    if !load_idx_images("/tmp/opencode/mnist/train-images-idx3-ubyte", n_train, x_train)
-        || !load_idx_labels("/tmp/opencode/mnist/train-labels-idx1-ubyte", n_train, y_train)
-        || !load_idx_images("/tmp/opencode/mnist/t10k-images-idx3-ubyte", n_test, x_test)
-        || !load_idx_labels("/tmp/opencode/mnist/t10k-labels-idx1-ubyte", n_test, y_test)
+    if !load_idx_images("/tmp/goose-antt/mnist/train-images-idx3-ubyte", n_train, x_train)
+        || !load_idx_labels("/tmp/goose-antt/mnist/train-labels-idx1-ubyte", n_train, y_train)
+        || !load_idx_images("/tmp/goose-antt/mnist/t10k-images-idx3-ubyte", n_test, x_test)
+        || !load_idx_labels("/tmp/goose-antt/mnist/t10k-labels-idx1-ubyte", n_test, y_test)
     {
-        print("mnist_train_gpu: failed to load MNIST files from /tmp/opencode/mnist/");
+        print("mnist_train_gpu: failed to load MNIST files from /tmp/goose-antt/mnist/");
         exit(1);
     }
 

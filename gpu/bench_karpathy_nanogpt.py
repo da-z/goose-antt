@@ -10,7 +10,7 @@ import sys
 import time
 import torch
 
-sys.path.insert(0, "/tmp/opencode/nanoGPT")
+sys.path.insert(0, os.environ.get("NANOGPT_DIR", "/tmp/goose-antt/nanoGPT"))
 from model import GPT, GPTConfig
 
 def run_bench(use_compile: bool):
@@ -18,7 +18,7 @@ def run_bench(use_compile: bool):
     torch.manual_seed(1337)
     torch.cuda.manual_seed(1337)
 
-    with open("/tmp/opencode/shakespeare/input.txt", "r", encoding="utf-8") as f:
+    with open(os.environ.get("SHAKESPEARE_TXT", "/tmp/goose-antt/shakespeare/input.txt"), "r", encoding="utf-8") as f:
         text = f.read()
     chars = sorted(list(set(text)))
     stoi = {ch: i for i, ch in enumerate(chars)}

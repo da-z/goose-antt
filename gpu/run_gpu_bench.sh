@@ -3,7 +3,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BIN="/tmp/opencode/goose-gpu-bin"
+BIN="${TMPDIR:-/tmp}/goose-gpu-bin"
 mkdir -p "$BIN"
 trap 'rm -rf "$BIN"' EXIT
 
