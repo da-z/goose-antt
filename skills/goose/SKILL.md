@@ -103,10 +103,10 @@ Each `root struct` field gets its own data stack (with page-offset bases to prev
 
 Goose has no runtime function pointers or boxed closure tables, so idiomatic libraries (e.g. `goose-http`, `plod`) turn control flow into zero-overhead compile-time inlined code:
 
-- **Module qualification & remote packages**: Prefer `pkg::symbol` (`http::Config`, `plod::serve`) over flat prefixed globals. Packages can be imported directly from git tags: `import plod from "github.com/kaitk/plod@v0.7.1";`.
-- **Struct default-rest syntax (`..`)**: Populate optional config fields with defaults via `http::Config { port: 8080, .. }`.
-- **UFCS method syntax**: Any function whose first parameter is `cx: Context&` (or `const Context&`) can be called as `cx.get("/hello/:name")`, giving ergonomic fluent APIs without classes.
-- **Zero-overhead `inline fn` trailing blocks (middleware & routes)**: Pass behavior as a trailing block (`inline fn get(cx: Context&, pat: const u8[:], body: fn()) { ... }`). Middleware wraps inner blocks (`cx.cors(cfg) { cx.routes() { cx => cx.get("/x") { ... }; }; }`) with zero boxing or dynamic dispatch. Use `return ... from <label>` (or `return` inside a route helper) for early exits like `cx.fail(status, code)`.
+- **Module qualification (`namespace`) & remote packages**: Declare `namespace pkg;` at the top of library files so callers can use `pkg::symbol` (`http::Config`, `plod::serve`). Packages can be imported directly from git tags: `import plod from "github.com/kaitk/plod@v0.7.1";`.
+- **Struct default-rest syntax (`..`)**: Populate optional config fields with defaults via `Config { port: 8080, .. }` (explicit fields must follow declaration order).
+- **UFCS method syntax**: Any function whose first parameter is `cx: Cx&` (or `const Cx&`) can be called as `cx.get("/hello/:name")`, giving ergonomic fluent APIs without classes.
+- **Zero-overhead `inline fn` trailing blocks (`<F>`)**: Trailing blocks are passed as a **generic type parameter `<F>`** (not a value parameter): `inline fn get<F>(cx: Cx&, pat: const u8[:]) { ... F(); }`. Middleware wraps inner blocks (`cx.security_headers() { cx => cx.routes() { cx => cx.get("/x") { ... }; }; }`) with zero boxing or dynamic dispatch. Use `return ... from <label>` for early exits.
 - **Overload-based extractors & `const for` serialization**: Implement trait-like extractors (`cx.take<T>()`) by overloading `from_request(cx, _: const T?)` per type (resolved during monomorphization). Use `const for` over `fields<T>` for generic JSON/wire formatting without macros.
 - **Shared-nothing `thread_fn` workers**: Spawn OS workers via `thread_fn worker(cfg: Config)` (each worker owns its own state and communicates via channels/mail). Always build with `goose build` (not TinyCC `goose run`) when using threads.
 
