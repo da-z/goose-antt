@@ -10,6 +10,7 @@
 import std;
 import vk_compute;
 import protein_evo_shaders;
+import protein_evo_tc_shaders;
 
 fn main() {
     if vk_init() != 0 { print("vk_init failed"); exit(1); }
@@ -94,5 +95,35 @@ fn main() {
     format(msg, " T tri-mac/s) | z_sum=");
     format_flt(msg, z_sum, 1);
     print(msg);
+
+    // Blackwell Tensor Core path (VK_KHR_cooperative_matrix HMMA.161616.F32)
+    let p_tc = vk_pipe_create(SHADER_EVO_TRI_MUL_TC, 5, 1);
+    if p_tc >= 0 {
+        let _ = vk_pipe_bind(p_tc, ro_t, rw_t);
+        let _ = vk_cmd_begin_reusable();
+        let _ = vk_cmd_dispatch(p_gate, (total / 4) / 256, 1, 1);
+        vk_cmd_barrier();
+        let _ = vk_cmd_dispatch(p_tc, n / 64, n / 64, ch);
+        let _ = vk_cmd_end();
+
+        var tc_ns: f64 = 0.0;
+        for rep in 0..(n_reps + 5) {
+            let dt = vk_cmd_resubmit_timed();
+            if rep >= 5 { tc_ns += dt; }
+        }
+        let _ = vk_download_f32(b_zout, z_out);
+        var tc_sum: f64 = 0.0;
+        for i in 0..total { tc_sum += z_out[i]; }
+        let tc_ms = tc_ns / n_reps / 1000000.0;
+        let tc_tmac = (ch * n * n * n) / (tc_ms * 1000000000.0);
+        var tmsg: u8[>..] = [];
+        format(tmsg, "Goose GPU Evoformer Tensor Core (VK_KHR_coop_mat) | N=", n, " C=", ch, " | ");
+        format_flt(tmsg, tc_ms, 2);
+        format(tmsg, " ms (");
+        format_flt(tmsg, tc_tmac, 2);
+        format(tmsg, " T tri-mac/s) | z_sum=");
+        format_flt(tmsg, tc_sum, 1);
+        print(tmsg);
+    }
     vk_shutdown();
 }

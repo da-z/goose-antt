@@ -31,49 +31,52 @@ checkfree inline fn fast_sqrt_pos(x: f32) -> f32 {
     return if x <= 1.0e-12 { 0.0 } else { xc * y1 * 1.002 };
 }
 
-// One 16-cell interior X-strip of 2D Audusse-Rusanov finite-volume SWE update.
-checkfree inline fn swe_step_strip16(
+// Full-row 2D Audusse-Rusanov finite-volume SWE update (`checkfree` direct AVX-512
+// `simd for x in 1..nx - 1`, 4-way Montgomery batch inversion, zero stack bounce buffers!).
+checkfree inline fn swe_row_step(
     h_c: const f32[:], hu_c: const f32[:], hv_c: const f32[:], z_c: const f32[:],
     h_s: const f32[:], hu_s: const f32[:], hv_s: const f32[:], z_s: const f32[:],
     h_n: const f32[:], hu_n: const f32[:], hv_n: const f32[:], z_n: const f32[:],
-    h_out: f32[:], hu_out: f32[:], hv_out: f32[:],
+    h_out: distinct f32[:], hu_out: distinct f32[:], hv_out: distinct f32[:],
+    nx: i64,
     dt_dx: f32,
 )
-    requires h_c.len >= 18 && hu_c.len >= 18 && hv_c.len >= 18 && z_c.len >= 18
-        && h_s.len >= 18 && hu_s.len >= 18 && hv_s.len >= 18 && z_s.len >= 18
-        && h_n.len >= 18 && hu_n.len >= 18 && hv_n.len >= 18 && z_n.len >= 18
-        && h_out.len >= 16 && hu_out.len >= 16 && hv_out.len >= 16
+    requires nx >= 4
+        && h_c.len >= nx && hu_c.len >= nx && hv_c.len >= nx && z_c.len >= nx
+        && h_s.len >= nx && hu_s.len >= nx && hv_s.len >= nx && z_s.len >= nx
+        && h_n.len >= nx && hu_n.len >= nx && hv_n.len >= nx && z_n.len >= nx
+        && h_out.len >= nx && hu_out.len >= nx && hv_out.len >= nx
 {
-    var r_h: f32[16] = [0.0; 16];
-    var r_hu: f32[16] = [0.0; 16];
-    var r_hv: f32[16] = [0.0; 16];
+    simd for x in 1..nx - 1 {
+        let hc = h_c[x]; let huc = hu_c[x]; let hvc = hv_c[x]; let zc = z_c[x];
+        let hw = h_c[x - 1]; let huw = hu_c[x - 1]; let hvw = hv_c[x - 1]; let zw = z_c[x - 1];
+        let he = h_c[x + 1]; let hue = hu_c[x + 1]; let hve = hv_c[x + 1]; let ze = z_c[x + 1];
+        let hs = h_s[x];     let hus = hu_s[x];     let hvs = hv_s[x];     let zs = z_s[x];
+        let hn = h_n[x];     let hun = hu_n[x];     let hvn = hv_n[x];     let zn = z_n[x];
 
-    simd for l in 16 {
-        let hc = h_c[l + 1]; let huc = hu_c[l + 1]; let hvc = hv_c[l + 1]; let zc = z_c[l + 1];
-        let uc = swe_desing_vel(huc, hc);
-        let vc = swe_desing_vel(hvc, hc);
-
-        // Load all 4 neighbors and 4-way Montgomery-invert their desingularization denominators
-        let hw = h_c[l];     let huw = hu_c[l];     let hvw = hv_c[l];     let zw = z_c[l];
-        let he = h_c[l + 2]; let hue = hu_c[l + 2]; let hve = hv_c[l + 2]; let ze = z_c[l + 2];
-        let hs = h_s[l + 1]; let hus = hu_s[l + 1]; let hvs = hv_s[l + 1]; let zs = z_s[l + 1];
-        let hn = h_n[l + 1]; let hun = hu_n[l + 1]; let hvn = hv_n[l + 1]; let zn = z_n[l + 1];
-
+        // 5-way Montgomery batch inversion: 1 single vdivps for center + all 4 neighbors!
+        let dc = fma32(hc, hc, 0.0009765625);
         let dw = fma32(hw, hw, 0.0009765625);
         let de = fma32(he, he, 0.0009765625);
         let ds = fma32(hs, hs, 0.0009765625);
         let dn = fma32(hn, hn, 0.0009765625);
         let p_we = dw * de;
         let p_sn = ds * dn;
-        let inv_all = 1.0 / (p_we * p_sn);
-        let inv_we = p_sn * inv_all;
-        let inv_sn = p_we * inv_all;
+        let p_4 = p_we * p_sn;
+        let inv_all = 1.0 / (dc * p_4);
+        let ic = hc * (p_4 * inv_all);
+        let inv_4 = dc * inv_all;
+        let inv_we = p_sn * inv_4;
+        let inv_sn = p_we * inv_4;
         let iw = hw * (de * inv_we);
         let ie = he * (dw * inv_we);
         let is_ = hs * (dn * inv_sn);
         let in_ = hn * (ds * inv_sn);
 
-        // West neighbor (l)
+        let uc = huc * ic;
+        let vc = hvc * ic;
+
+        // West neighbor (x - 1)
         let uw = huw * iw; let vw = hvw * iw;
         let zs_w = swe_z_star(zw, zc);
         let h_wl = swe_h_recon(hw, zw, zs_w);
@@ -83,7 +86,7 @@ checkfree inline fn swe_step_strip16(
         let fw_hu = swe_rusanov_hu_flux(h_wl, uw, h_wr, uc, sw);
         let fw_hv = 0.5 * ((h_wl * uw * vw + h_wr * uc * vc) - sw * (h_wr * vc - h_wl * vw));
 
-        // East neighbor (l + 2)
+        // East neighbor (x + 1)
         let ue = hue * ie; let ve = hve * ie;
         let zs_e = swe_z_star(zc, ze);
         let h_el = swe_h_recon(hc, zc, zs_e);
@@ -93,7 +96,7 @@ checkfree inline fn swe_step_strip16(
         let fe_hu = swe_rusanov_hu_flux(h_el, uc, h_er, ue, se);
         let fe_hv = 0.5 * ((h_el * uc * vc + h_er * ue * ve) - se * (h_er * ve - h_el * vc));
 
-        // South neighbor (row - 1, l + 1)
+        // South neighbor (row - 1, x)
         let us = hus * is_; let vs = hvs * is_;
         let zs_s = swe_z_star(zs, zc);
         let h_sl = swe_h_recon(hs, zs, zs_s);
@@ -103,7 +106,7 @@ checkfree inline fn swe_step_strip16(
         let fs_hv = swe_rusanov_hu_flux(h_sl, vs, h_sr, vc, ss);
         let fs_hu = 0.5 * ((h_sl * us * vs + h_sr * uc * vc) - ss * (h_sr * uc - h_sl * us));
 
-        // North neighbor (row + 1, l + 1)
+        // North neighbor (row + 1, x)
         let un = hun * in_; let vn = hvn * in_;
         let zs_n = swe_z_star(zc, zn);
         let h_nl = swe_h_recon(hc, zc, zs_n);
@@ -121,22 +124,23 @@ checkfree inline fn swe_step_strip16(
         let hu_new = huc - dt_dx * ((fe_hu - fw_hu) + (fn_hu - fs_hu) - src_x);
         let hv_new = hvc - dt_dx * ((fe_hv - fw_hv) + (fn_hv - fs_hv) - src_y);
 
-        r_h[l] = h_new;
-        r_hu[l] = if h_new <= 1.0e-6 { 0.0 } else { hu_new };
-        r_hv[l] = if h_new <= 1.0e-6 { 0.0 } else { hv_new };
+        h_out[x] = h_new;
+        hu_out[x] = if h_new <= 1.0e-6 { 0.0 } else { hu_new };
+        hv_out[x] = if h_new <= 1.0e-6 { 0.0 } else { hv_new };
     }
-
-    for l in 0..16 {
-        h_out[l] = r_h[l];
-        hu_out[l] = r_hu[l];
-        hv_out[l] = r_hv[l];
-    }
+    // Left & right reflective boundaries
+    h_out[0] = h_out[1];
+    hu_out[0] = -hu_out[1];
+    hv_out[0] = hv_out[1];
+    h_out[nx - 1] = h_out[nx - 2];
+    hu_out[nx - 1] = -hu_out[nx - 2];
+    hv_out[nx - 1] = hv_out[nx - 2];
 }
 
 fn swe_step_grid(
     h_in: distinct const f32[:], hu_in: distinct const f32[:], hv_in: distinct const f32[:],
     z: distinct const f32[:],
-    h_out: f32[:], hu_out: distinct f32[:], hv_out: distinct f32[:],
+    h_out: distinct f32[:], hu_out: distinct f32[:], hv_out: distinct f32[:],
     nx: i64, ny: i64,
     dt_dx: f32,
     n_workers: i64,
@@ -181,74 +185,13 @@ fn swe_step_grid(
                     let huo_s = huo[dst_row .. dst_row + nx];
                     let hvo_s = hvo[dst_row .. dst_row + nx];
 
-                    var ix: i64 = 1;
-                    while ix + 17 <= nx {
-                        swe_step_strip16(
-                            hc_s[ix - 1 .. ix + 17], huc_s[ix - 1 .. ix + 17], hvc_s[ix - 1 .. ix + 17], zc_s[ix - 1 .. ix + 17],
-                            hs_s[ix - 1 .. ix + 17], hus_s[ix - 1 .. ix + 17], hvs_s[ix - 1 .. ix + 17], zs_s[ix - 1 .. ix + 17],
-                            hn_s[ix - 1 .. ix + 17], hun_s[ix - 1 .. ix + 17], hvn_s[ix - 1 .. ix + 17], zn_s[ix - 1 .. ix + 17],
-                            ho_s[ix .. ix + 16], huo_s[ix .. ix + 16], hvo_s[ix .. ix + 16],
-                            dt_dx,
-                        );
-                        ix += 16;
-                    }
-                    // Scalar tail for remaining interior cells (nx - 1 - ix <= 15)
-                    while ix < nx - 1 {
-                        let hc = hc_s[ix]; let huc = huc_s[ix]; let hvc = hvc_s[ix]; let zc = zc_s[ix];
-                        let uc = swe_desing_vel(huc, hc);
-                        let vc = swe_desing_vel(hvc, hc);
-
-                        let hw = hc_s[ix - 1]; let uw = swe_desing_vel(huc_s[ix - 1], hw); let vw = swe_desing_vel(hvc_s[ix - 1], hw);
-                        let zs_w = swe_z_star(zc_s[ix - 1], zc);
-                        let h_wl = swe_h_recon(hw, zc_s[ix - 1], zs_w);
-                        let h_wr = swe_h_recon(hc, zc, zs_w);
-                        let sw = max(abs(uw) + fast_sqrt_pos(G_ACC * h_wl), abs(uc) + fast_sqrt_pos(G_ACC * h_wr));
-                        let fw_h  = swe_rusanov_h_flux(h_wl, uw, h_wr, uc, sw);
-                        let fw_hu = swe_rusanov_hu_flux(h_wl, uw, h_wr, uc, sw);
-                        let fw_hv = 0.5 * ((h_wl * uw * vw + h_wr * uc * vc) - sw * (h_wr * vc - h_wl * vw));
-
-                        let he = hc_s[ix + 1]; let ue = swe_desing_vel(huc_s[ix + 1], he); let ve = swe_desing_vel(hvc_s[ix + 1], he);
-                        let zs_e = swe_z_star(zc, zc_s[ix + 1]);
-                        let h_el = swe_h_recon(hc, zc, zs_e);
-                        let h_er = swe_h_recon(he, zc_s[ix + 1], zs_e);
-                        let se = max(abs(uc) + fast_sqrt_pos(G_ACC * h_el), abs(ue) + fast_sqrt_pos(G_ACC * h_er));
-                        let fe_h  = swe_rusanov_h_flux(h_el, uc, h_er, ue, se);
-                        let fe_hu = swe_rusanov_hu_flux(h_el, uc, h_er, ue, se);
-                        let fe_hv = 0.5 * ((h_el * uc * vc + h_er * ue * ve) - se * (h_er * ve - h_el * vc));
-
-                        let hs = hs_s[ix]; let us = swe_desing_vel(hus_s[ix], hs); let vs = swe_desing_vel(hvs_s[ix], hs);
-                        let zstar_s = swe_z_star(zs_s[ix], zc);
-                        let h_sl = swe_h_recon(hs, zs_s[ix], zstar_s);
-                        let h_sr = swe_h_recon(hc, zc, zstar_s);
-                        let ss = max(abs(vs) + fast_sqrt_pos(G_ACC * h_sl), abs(vc) + fast_sqrt_pos(G_ACC * h_sr));
-                        let fs_h  = swe_rusanov_h_flux(h_sl, vs, h_sr, vc, ss);
-                        let fs_hv = swe_rusanov_hu_flux(h_sl, vs, h_sr, vc, ss);
-                        let fs_hu = 0.5 * ((h_sl * us * vs + h_sr * uc * vc) - ss * (h_sr * uc - h_sl * us));
-
-                        let hn = hn_s[ix]; let un = swe_desing_vel(hun_s[ix], hn); let vn = swe_desing_vel(hvn_s[ix], hn);
-                        let zstar_n = swe_z_star(zc, zn_s[ix]);
-                        let h_nl = swe_h_recon(hc, zc, zstar_n);
-                        let h_nr = swe_h_recon(hn, zn_s[ix], zstar_n);
-                        let sn = max(abs(vc) + fast_sqrt_pos(G_ACC * h_nl), abs(vn) + fast_sqrt_pos(G_ACC * h_nr));
-                        let fn_h  = swe_rusanov_h_flux(h_nl, vc, h_nr, vn, sn);
-                        let fn_hv = swe_rusanov_hu_flux(h_nl, vc, h_nr, vn, sn);
-                        let fn_hu = 0.5 * ((h_nl * uc * vc + h_nr * un * vn) - sn * (h_nr * un - h_nl * uc));
-
-                        let src_x = HALF_G * (h_el * h_el - h_wr * h_wr);
-                        let src_y = HALF_G * (h_nl * h_nl - h_sr * h_sr);
-                        let h_new = swe_depth_update(hc, fw_h, fe_h, fs_h, fn_h, dt_dx);
-                        ho_s[ix] = h_new;
-                        huo_s[ix] = if h_new <= 1.0e-6 { 0.0 } else { huc - dt_dx * ((fe_hu - fw_hu) + (fn_hu - fs_hu) - src_x) };
-                        hvo_s[ix] = if h_new <= 1.0e-6 { 0.0 } else { hvc - dt_dx * ((fe_hv - fw_hv) + (fn_hv - fs_hv) - src_y) };
-                        ix += 1;
-                    }
-                    // Left & right reflective boundaries
-                    ho_s[0] = ho_s[1];
-                    huo_s[0] = -huo_s[1];
-                    hvo_s[0] = hvo_s[1];
-                    ho_s[nx - 1] = ho_s[nx - 2];
-                    huo_s[nx - 1] = -huo_s[nx - 2];
-                    hvo_s[nx - 1] = hvo_s[nx - 2];
+                    swe_row_step(
+                        hc_s, huc_s, hvc_s, zc_s,
+                        hs_s, hus_s, hvs_s, zs_s,
+                        hn_s, hun_s, hvn_s, zn_s,
+                        ho_s, huo_s, hvo_s,
+                        nx, dt_dx,
+                    );
                 }
             }
         }

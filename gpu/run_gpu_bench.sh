@@ -15,6 +15,7 @@ echo "=== 1. Compiling idiomatic Goose GPU kernels + AnTT-verified cores ==="
     ./bin/goose-antt compile-gpu gpu/mri_cs_kernels.goose gpu/mri_cs_shaders.goose examples/mri_cs && \
     ./bin/goose-antt compile-gpu gpu/cryo_em_kernels.goose gpu/cryo_em_shaders.goose examples/cryo_em && \
     ./bin/goose-antt compile-gpu gpu/protein_evo_kernels.goose gpu/protein_evo_shaders.goose examples/protein_evo && \
+    ./bin/goose-antt compile-gpu gpu/protein_evo_tc_kernels.goose gpu/protein_evo_tc_shaders.goose examples/protein_evo && \
     ./bin/goose-antt compile-gpu gpu/flash_attn_kernels.goose gpu/flash_attn_shaders.goose examples/flash_attn && \
     ./bin/goose-antt compile-gpu gpu/flash_attn_tc_kernels.goose gpu/flash_attn_tc_shaders.goose examples/flash_attn)
 

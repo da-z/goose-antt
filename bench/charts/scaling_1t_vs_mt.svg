@@ -86,10 +86,10 @@
   <text class="val" x="507" y="363">9.25x</text>
   <text class="dim" x="559" y="363">0.8 to 7.4 (16T)</text>
   <text class="lbl" x="210" y="399" text-anchor="end">flash_attn</text>
-  <line class="stem-hi" x1="224" y1="395" x2="477" y2="395"/>
-  <circle class="dot-hi" cx="477" cy="395" r="5"/>
-  <text class="val" x="489" y="399">8.61x</text>
-  <text class="dim" x="541" y="399">50.0 to 430.3 (16T)</text>
+  <line class="stem-hi" x1="224" y1="395" x2="482" y2="395"/>
+  <circle class="dot-hi" cx="482" cy="395" r="5"/>
+  <text class="val" x="494" y="399">8.80x</text>
+  <text class="dim" x="546" y="399">58.6 to 515.3 (16T)</text>
   <text class="lbl" x="210" y="435" text-anchor="end">AutoDock Vina screening</text>
   <line class="stem-hi" x1="224" y1="431" x2="476" y2="431"/>
   <circle class="dot-hi" cx="476" cy="431" r="5"/>
@@ -121,55 +121,55 @@
   <text class="val" x="459" y="615">7.60x</text>
   <text class="dim" x="511" y="615">1829.1 to 13903.6 (16T)</text>
   <text class="lbl" x="210" y="651" text-anchor="end">Tsunami shallow-water SWE</text>
-  <line class="stem" x1="224" y1="647" x2="435" y2="647"/>
-  <circle class="dot-lo" cx="435" cy="647" r="5"/>
-  <text class="val" x="447" y="651">7.21x</text>
-  <text class="dim" x="499" y="651">0.4 to 3.1 (16T)</text>
+  <line class="stem" x1="224" y1="647" x2="444" y2="647"/>
+  <circle class="dot-lo" cx="444" cy="647" r="5"/>
+  <text class="val" x="456" y="651">7.52x</text>
+  <text class="dim" x="508" y="651">0.5 to 3.5 (16T)</text>
   <text class="lbl" x="210" y="687" text-anchor="end">mri_cs</text>
   <line class="stem" x1="224" y1="683" x2="433" y2="683"/>
   <circle class="dot-lo" cx="433" cy="683" r="5"/>
   <text class="val" x="445" y="687">7.13x</text>
   <text class="dim" x="497" y="687">35.7 to 254.5 (16T)</text>
-  <text class="lbl" x="210" y="723" text-anchor="end">3D seismic elastic FDTD</text>
-  <line class="stem" x1="224" y1="719" x2="427" y2="719"/>
-  <circle class="dot-lo" cx="427" cy="719" r="5"/>
-  <text class="val" x="439" y="723">6.91x</text>
-  <text class="dim" x="491" y="723">0.6 to 3.9 (16T)</text>
-  <text class="lbl" x="210" y="759" text-anchor="end">3D tumor reaction-diffusion</text>
-  <line class="stem" x1="224" y1="755" x2="426" y2="755"/>
-  <circle class="dot-lo" cx="426" cy="755" r="5"/>
-  <text class="val" x="438" y="759">6.89x</text>
-  <text class="dim" x="490" y="759">1.0 to 7.0 (16T)</text>
-  <text class="lbl" x="210" y="795" text-anchor="end">protein_evo</text>
+  <text class="lbl" x="210" y="723" text-anchor="end">3D tumor reaction-diffusion</text>
+  <line class="stem" x1="224" y1="719" x2="426" y2="719"/>
+  <circle class="dot-lo" cx="426" cy="719" r="5"/>
+  <text class="val" x="438" y="723">6.89x</text>
+  <text class="dim" x="490" y="723">1.0 to 7.0 (16T)</text>
+  <text class="lbl" x="210" y="759" text-anchor="end">protein_evo</text>
+  <line class="stem" x1="224" y1="755" x2="424" y2="755"/>
+  <circle class="dot-lo" cx="424" cy="755" r="5"/>
+  <text class="val" x="436" y="759">6.84x</text>
+  <text class="dim" x="488" y="759">26.1 to 178.3 (16T)</text>
+  <text class="lbl" x="210" y="795" text-anchor="end">Smith-Waterman (u8[64])</text>
   <line class="stem" x1="224" y1="791" x2="424" y2="791"/>
   <circle class="dot-lo" cx="424" cy="791" r="5"/>
-  <text class="val" x="436" y="795">6.84x</text>
-  <text class="dim" x="488" y="795">26.1 to 178.3 (16T)</text>
-  <text class="lbl" x="210" y="831" text-anchor="end">Smith-Waterman (u8[64])</text>
-  <line class="stem" x1="224" y1="827" x2="424" y2="827"/>
-  <circle class="dot-lo" cx="424" cy="827" r="5"/>
-  <text class="val" x="436" y="831">6.81x</text>
-  <text class="dim" x="488" y="831">136.9 to 932.7 (16T)</text>
-  <text class="lbl" x="210" y="867" text-anchor="end">cryo_em</text>
-  <line class="stem" x1="224" y1="863" x2="420" y2="863"/>
-  <circle class="dot-lo" cx="420" cy="863" r="5"/>
-  <text class="val" x="432" y="867">6.70x</text>
-  <text class="dim" x="484" y="867">26.3 to 176.2 (16T)</text>
-  <text class="lbl" x="210" y="903" text-anchor="end">Molecular dynamics LJ (8T)</text>
-  <line class="stem" x1="224" y1="899" x2="419" y2="899"/>
-  <circle class="dot-lo" cx="419" cy="899" r="5"/>
-  <text class="val" x="431" y="903">6.67x</text>
-  <text class="dim" x="483" y="903">17.2 to 114.5 (8T)</text>
-  <text class="lbl" x="210" y="939" text-anchor="end">Liquid-biopsy ctDNA caller</text>
-  <line class="stem" x1="224" y1="935" x2="414" y2="935"/>
-  <circle class="dot-lo" cx="414" cy="935" r="5"/>
-  <text class="val" x="426" y="939">6.47x</text>
-  <text class="dim" x="478" y="939">820.7 to 5311.0 (16T)</text>
-  <text class="lbl" x="210" y="975" text-anchor="end">GATK Pair-HMM (f32[16])</text>
-  <line class="stem" x1="224" y1="971" x2="404" y2="971"/>
-  <circle class="dot-lo" cx="404" cy="971" r="5"/>
-  <text class="val" x="416" y="975">6.15x</text>
-  <text class="dim" x="468" y="975">16.4 to 100.8 (16T)</text>
+  <text class="val" x="436" y="795">6.81x</text>
+  <text class="dim" x="488" y="795">136.9 to 932.7 (16T)</text>
+  <text class="lbl" x="210" y="831" text-anchor="end">cryo_em</text>
+  <line class="stem" x1="224" y1="827" x2="420" y2="827"/>
+  <circle class="dot-lo" cx="420" cy="827" r="5"/>
+  <text class="val" x="432" y="831">6.70x</text>
+  <text class="dim" x="484" y="831">26.3 to 176.2 (16T)</text>
+  <text class="lbl" x="210" y="867" text-anchor="end">Molecular dynamics LJ (8T)</text>
+  <line class="stem" x1="224" y1="863" x2="419" y2="863"/>
+  <circle class="dot-lo" cx="419" cy="863" r="5"/>
+  <text class="val" x="431" y="867">6.67x</text>
+  <text class="dim" x="483" y="867">17.2 to 114.5 (8T)</text>
+  <text class="lbl" x="210" y="903" text-anchor="end">Liquid-biopsy ctDNA caller</text>
+  <line class="stem" x1="224" y1="899" x2="414" y2="899"/>
+  <circle class="dot-lo" cx="414" cy="899" r="5"/>
+  <text class="val" x="426" y="903">6.47x</text>
+  <text class="dim" x="478" y="903">820.7 to 5311.0 (16T)</text>
+  <text class="lbl" x="210" y="939" text-anchor="end">GATK Pair-HMM (f32[16])</text>
+  <line class="stem" x1="224" y1="935" x2="404" y2="935"/>
+  <circle class="dot-lo" cx="404" cy="935" r="5"/>
+  <text class="val" x="416" y="939">6.15x</text>
+  <text class="dim" x="468" y="939">16.4 to 100.8 (16T)</text>
+  <text class="lbl" x="210" y="975" text-anchor="end">3D seismic elastic FDTD</text>
+  <line class="stem" x1="224" y1="971" x2="401" y2="971"/>
+  <circle class="dot-lo" cx="401" cy="971" r="5"/>
+  <text class="val" x="413" y="975">6.04x</text>
+  <text class="dim" x="465" y="975">0.7 to 4.2 (16T)</text>
   <text class="lbl" x="210" y="1011" text-anchor="end">2D Rothermel wildfire</text>
   <line class="stem" x1="224" y1="1007" x2="399" y2="1007"/>
   <circle class="dot-lo" cx="399" cy="1007" r="5"/>

@@ -15,9 +15,9 @@ import os;
 import math;
 import seismic_core;
 
-// Full-row staggered velocity update (`checkfree` AVX-512, 16 voxels/step).
+// Full-row staggered velocity update (`checkfree` direct AVX-512 `simd for x in 1..nx - 1`).
 checkfree inline fn vel_row_step(
-    vx: f32[:], vy: distinct f32[:], vz: distinct f32[:],
+    vx: distinct f32[:], vy: distinct f32[:], vz: distinct f32[:],
     sxx_c: const f32[:], syy_c: const f32[:], szz_c: const f32[:],
     sxy_c: const f32[:], sxz_c: const f32[:], syz_c: const f32[:],
     syy_s: const f32[:], sxy_s: const f32[:], syz_s: const f32[:],
@@ -27,7 +27,7 @@ checkfree inline fn vel_row_step(
     damp: f32,
     dt_dx: f32,
 )
-    requires nx >= 18
+    requires nx >= 4
         && vx.len >= nx && vy.len >= nx && vz.len >= nx
         && sxx_c.len >= nx && syy_c.len >= nx && szz_c.len >= nx
         && sxy_c.len >= nx && sxz_c.len >= nx && syz_c.len >= nx
@@ -35,77 +35,26 @@ checkfree inline fn vel_row_step(
         && szz_b.len >= nx && sxz_b.len >= nx && syz_b.len >= nx
         && inv_rho_c.len >= nx
 {
-    var ix: i64 = 1;
-    while ix + 17 <= nx {
-        let vx_s = vx[ix .. ix + 16];
-        let vy_s = vy[ix .. ix + 16];
-        let vz_s = vz[ix .. ix + 16];
-        let sxx_s = sxx_c[ix - 1 .. ix + 17];
-        let syy_cs = syy_c[ix - 1 .. ix + 17];
-        let szz_cs = szz_c[ix - 1 .. ix + 17];
-        let sxy_cs = sxy_c[ix - 1 .. ix + 17];
-        let sxz_cs = sxz_c[ix - 1 .. ix + 17];
-        let syz_cs = syz_c[ix - 1 .. ix + 17];
-        let syy_ss = syy_s[ix - 1 .. ix + 17];
-        let sxy_ss = sxy_s[ix - 1 .. ix + 17];
-        let syz_ss = syz_s[ix - 1 .. ix + 17];
-        let szz_bs = szz_b[ix - 1 .. ix + 17];
-        let sxz_bs = sxz_b[ix - 1 .. ix + 17];
-        let syz_bs = syz_b[ix - 1 .. ix + 17];
-        let ir_s = inv_rho_c[ix - 1 .. ix + 17];
-
-        var rvx: f32[16] = [0.0; 16];
-        var rvy: f32[16] = [0.0; 16];
-        var rvz: f32[16] = [0.0; 16];
-        for l in 0..16 {
-            rvx[l] = vx_s[l];
-            rvy[l] = vy_s[l];
-            rvz[l] = vz_s[l];
-        }
-        simd for l in 16 {
-            let coeff = dt_dx * ir_s[l + 1];
-            let div_x = seis_diff_fd(sxx_s[l + 2], sxx_s[l + 1])
-                      + seis_diff_fd(sxy_cs[l + 1], sxy_ss[l + 1])
-                      + seis_diff_fd(sxz_cs[l + 1], sxz_bs[l + 1]);
-            let div_y = seis_diff_fd(sxy_cs[l + 1], sxy_cs[l])
-                      + seis_diff_fd(syy_cs[l + 1], syy_ss[l + 1])
-                      + seis_diff_fd(syz_cs[l + 1], syz_bs[l + 1]);
-            let div_z = seis_diff_fd(sxz_cs[l + 1], sxz_cs[l])
-                      + seis_diff_fd(syz_cs[l + 1], syz_ss[l + 1])
-                      + seis_diff_fd(szz_cs[l + 1], szz_bs[l + 1]);
-
-            rvx[l] = seis_pml_damp(seis_vel_step(rvx[l], div_x, coeff), damp);
-            rvy[l] = seis_pml_damp(seis_vel_step(rvy[l], div_y, coeff), damp);
-            rvz[l] = seis_pml_damp(seis_vel_step(rvz[l], div_z, coeff), damp);
-        }
-        for l in 0..16 {
-            vx_s[l] = rvx[l];
-            vy_s[l] = rvy[l];
-            vz_s[l] = rvz[l];
-        }
-        ix += 16;
-    }
-    while ix < nx - 1 {
-        let coeff = dt_dx * inv_rho_c[ix];
-        let div_x = seis_diff_fd(sxx_c[ix + 1], sxx_c[ix])
-                  + seis_diff_fd(sxy_c[ix], sxy_s[ix])
-                  + seis_diff_fd(sxz_c[ix], sxz_b[ix]);
-        let div_y = seis_diff_fd(sxy_c[ix], sxy_c[ix - 1])
-                  + seis_diff_fd(syy_c[ix], syy_s[ix])
-                  + seis_diff_fd(syz_c[ix], syz_b[ix]);
-        let div_z = seis_diff_fd(sxz_c[ix], sxz_c[ix - 1])
-                  + seis_diff_fd(syz_c[ix], syz_s[ix])
-                  + seis_diff_fd(szz_c[ix], szz_b[ix]);
-        vx[ix] = seis_pml_damp(seis_vel_step(vx[ix], div_x, coeff), damp);
-        vy[ix] = seis_pml_damp(seis_vel_step(vy[ix], div_y, coeff), damp);
-        vz[ix] = seis_pml_damp(seis_vel_step(vz[ix], div_z, coeff), damp);
-        ix += 1;
+    simd for x in 1..nx - 1 {
+        let coeff = dt_dx * inv_rho_c[x];
+        let div_x = seis_diff_fd(sxx_c[x + 1], sxx_c[x])
+                  + seis_diff_fd(sxy_c[x], sxy_s[x])
+                  + seis_diff_fd(sxz_c[x], sxz_b[x]);
+        let div_y = seis_diff_fd(sxy_c[x], sxy_c[x - 1])
+                  + seis_diff_fd(syy_c[x], syy_s[x])
+                  + seis_diff_fd(syz_c[x], syz_b[x]);
+        let div_z = seis_diff_fd(sxz_c[x], sxz_c[x - 1])
+                  + seis_diff_fd(syz_c[x], syz_s[x])
+                  + seis_diff_fd(szz_c[x], szz_b[x]);
+        vx[x] = seis_pml_damp(seis_vel_step(vx[x], div_x, coeff), damp);
+        vy[x] = seis_pml_damp(seis_vel_step(vy[x], div_y, coeff), damp);
+        vz[x] = seis_pml_damp(seis_vel_step(vz[x], div_z, coeff), damp);
     }
 }
 
-// Full-row staggered 6-component stress tensor update (`checkfree` AVX-512, 16 voxels/step).
+// Full-row staggered 6-component stress tensor update (`checkfree` direct AVX-512 `simd for x in 1..nx - 1`).
 checkfree inline fn stress_row_step(
-    sxx: f32[:], syy: distinct f32[:], szz: distinct f32[:],
+    sxx: distinct f32[:], syy: distinct f32[:], szz: distinct f32[:],
     sxy: distinct f32[:], sxz: distinct f32[:], syz: distinct f32[:],
     vx_c: const f32[:], vy_c: const f32[:], vz_c: const f32[:],
     vx_n: const f32[:], vy_n: const f32[:], vz_n: const f32[:],
@@ -114,7 +63,7 @@ checkfree inline fn stress_row_step(
     nx: i64,
     dt_dx: f32,
 )
-    requires nx >= 18
+    requires nx >= 4
         && sxx.len >= nx && syy.len >= nx && szz.len >= nx
         && sxy.len >= nx && sxz.len >= nx && syz.len >= nx
         && vx_c.len >= nx && vy_c.len >= nx && vz_c.len >= nx
@@ -122,70 +71,25 @@ checkfree inline fn stress_row_step(
         && vx_t.len >= nx && vy_t.len >= nx && vz_t.len >= nx
         && lam_c.len >= nx && mu_c.len >= nx
 {
-    var ix: i64 = 1;
-    while ix + 17 <= nx {
-        let sxx_s = sxx[ix .. ix + 16]; let syy_s = syy[ix .. ix + 16]; let szz_s = szz[ix .. ix + 16];
-        let sxy_s = sxy[ix .. ix + 16]; let sxz_s = sxz[ix .. ix + 16]; let syz_s = syz[ix .. ix + 16];
-        let vxc_s = vx_c[ix - 1 .. ix + 17]; let vyc_s = vy_c[ix - 1 .. ix + 17]; let vzc_s = vz_c[ix - 1 .. ix + 17];
-        let vxn_s = vx_n[ix - 1 .. ix + 17]; let vyn_s = vy_n[ix - 1 .. ix + 17]; let vzn_s = vz_n[ix - 1 .. ix + 17];
-        let vxt_s = vx_t[ix - 1 .. ix + 17]; let vyt_s = vy_t[ix - 1 .. ix + 17]; let vzt_s = vz_t[ix - 1 .. ix + 17];
-        let lam_s = lam_c[ix - 1 .. ix + 17]; let mu_s = mu_c[ix - 1 .. ix + 17];
-
-        var rxx: f32[16] = [0.0; 16]; var ryy: f32[16] = [0.0; 16]; var rzz: f32[16] = [0.0; 16];
-        var rxy: f32[16] = [0.0; 16]; var rxz: f32[16] = [0.0; 16]; var ryz: f32[16] = [0.0; 16];
-        for l in 0..16 {
-            rxx[l] = sxx_s[l]; ryy[l] = syy_s[l]; rzz[l] = szz_s[l];
-            rxy[l] = sxy_s[l]; rxz[l] = sxz_s[l]; ryz[l] = syz_s[l];
-        }
-        simd for l in 16 {
-            let lam = lam_s[l + 1];
-            let mu = mu_s[l + 1];
-            let two_mu = mu + mu;
-
-            let dvx_dx = seis_diff_fd(vxc_s[l + 1], vxc_s[l]);
-            let dvy_dy = seis_diff_fd(vyn_s[l + 1], vyc_s[l + 1]);
-            let dvz_dz = seis_diff_fd(vzt_s[l + 1], vzc_s[l + 1]);
-
-            let dvx_dy = seis_diff_fd(vxn_s[l + 1], vxc_s[l + 1]);
-            let dvy_dx = seis_diff_fd(vyc_s[l + 2], vyc_s[l + 1]);
-            let dvx_dz = seis_diff_fd(vxt_s[l + 1], vxc_s[l + 1]);
-            let dvz_dx = seis_diff_fd(vzc_s[l + 2], vzc_s[l + 1]);
-            let dvy_dz = seis_diff_fd(vyt_s[l + 1], vyc_s[l + 1]);
-            let dvz_dy = seis_diff_fd(vzn_s[l + 1], vzc_s[l + 1]);
-
-            rxx[l] = seis_normal_stress_step(rxx[l], dvx_dx, dvy_dy, dvz_dz, lam, two_mu, dt_dx);
-            ryy[l] = seis_normal_stress_step(ryy[l], dvy_dy, dvx_dx, dvz_dz, lam, two_mu, dt_dx);
-            rzz[l] = seis_normal_stress_step(rzz[l], dvz_dz, dvx_dx, dvy_dy, lam, two_mu, dt_dx);
-            rxy[l] = seis_shear_stress_step(rxy[l], dvx_dy, dvy_dx, mu, dt_dx);
-            rxz[l] = seis_shear_stress_step(rxz[l], dvx_dz, dvz_dx, mu, dt_dx);
-            ryz[l] = seis_shear_stress_step(ryz[l], dvy_dz, dvz_dy, mu, dt_dx);
-        }
-        for l in 0..16 {
-            sxx_s[l] = rxx[l]; syy_s[l] = ryy[l]; szz_s[l] = rzz[l];
-            sxy_s[l] = rxy[l]; sxz_s[l] = rxz[l]; syz_s[l] = ryz[l];
-        }
-        ix += 16;
-    }
-    while ix < nx - 1 {
-        let lam = lam_c[ix];
-        let mu = mu_c[ix];
+    simd for x in 1..nx - 1 {
+        let lam = lam_c[x];
+        let mu = mu_c[x];
         let two_mu = mu + mu;
-        let dvx_dx = seis_diff_fd(vx_c[ix], vx_c[ix - 1]);
-        let dvy_dy = seis_diff_fd(vy_n[ix], vy_c[ix]);
-        let dvz_dz = seis_diff_fd(vz_t[ix], vz_c[ix]);
-        let dvx_dy = seis_diff_fd(vx_n[ix], vx_c[ix]);
-        let dvy_dx = seis_diff_fd(vy_c[ix + 1], vy_c[ix]);
-        let dvx_dz = seis_diff_fd(vx_t[ix], vx_c[ix]);
-        let dvz_dx = seis_diff_fd(vz_c[ix + 1], vz_c[ix]);
-        let dvy_dz = seis_diff_fd(vy_t[ix], vy_c[ix]);
-        let dvz_dy = seis_diff_fd(vz_n[ix], vz_c[ix]);
-        sxx[ix] = seis_normal_stress_step(sxx[ix], dvx_dx, dvy_dy, dvz_dz, lam, two_mu, dt_dx);
-        syy[ix] = seis_normal_stress_step(syy[ix], dvy_dy, dvx_dx, dvz_dz, lam, two_mu, dt_dx);
-        szz[ix] = seis_normal_stress_step(szz[ix], dvz_dz, dvx_dx, dvy_dy, lam, two_mu, dt_dx);
-        sxy[ix] = seis_shear_stress_step(sxy[ix], dvx_dy, dvy_dx, mu, dt_dx);
-        sxz[ix] = seis_shear_stress_step(sxz[ix], dvx_dz, dvz_dx, mu, dt_dx);
-        syz[ix] = seis_shear_stress_step(syz[ix], dvy_dz, dvz_dy, mu, dt_dx);
-        ix += 1;
+        let dvx_dx = seis_diff_fd(vx_c[x], vx_c[x - 1]);
+        let dvy_dy = seis_diff_fd(vy_n[x], vy_c[x]);
+        let dvz_dz = seis_diff_fd(vz_t[x], vz_c[x]);
+        let dvx_dy = seis_diff_fd(vx_n[x], vx_c[x]);
+        let dvy_dx = seis_diff_fd(vy_c[x + 1], vy_c[x]);
+        let dvx_dz = seis_diff_fd(vx_t[x], vx_c[x]);
+        let dvz_dx = seis_diff_fd(vz_c[x + 1], vz_c[x]);
+        let dvy_dz = seis_diff_fd(vy_t[x], vy_c[x]);
+        let dvz_dy = seis_diff_fd(vz_n[x], vz_c[x]);
+        sxx[x] = seis_normal_stress_step(sxx[x], dvx_dx, dvy_dy, dvz_dz, lam, two_mu, dt_dx);
+        syy[x] = seis_normal_stress_step(syy[x], dvy_dy, dvx_dx, dvz_dz, lam, two_mu, dt_dx);
+        szz[x] = seis_normal_stress_step(szz[x], dvz_dz, dvx_dx, dvy_dy, lam, two_mu, dt_dx);
+        sxy[x] = seis_shear_stress_step(sxy[x], dvx_dy, dvy_dx, mu, dt_dx);
+        sxz[x] = seis_shear_stress_step(sxz[x], dvx_dz, dvz_dx, mu, dt_dx);
+        syz[x] = seis_shear_stress_step(syz[x], dvy_dz, dvz_dy, mu, dt_dx);
     }
 }
 

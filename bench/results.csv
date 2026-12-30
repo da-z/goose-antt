@@ -36,3 +36,6 @@ timestamp,commit,label,cpu,benchmark,unit,threads_mt,t1_median,mt_median,c_t1_me
 2026-12-30T02:44:47Z,241e931-dirty,cryo-em,AMD Ryzen 7 9800X3D 8-Core Processor,cryo_em,G cmp/s,16,26.290,176.220,23.580,196.500,0.000000000,ll_sum=-7857.9
 2026-12-30T02:53:30Z,8717bf4-dirty,protein-evo,AMD Ryzen 7 9800X3D 8-Core Processor,protein_evo,G tri-mac/s,16,26.080,178.290,27.010,164.300,0.000000000,z_sum=215.5
 2026-12-30T03:31:18Z,fc94004-dirty,flash-attn,AMD Ryzen 7 9800X3D 8-Core Processor,flash_attn,GFLOP/s,16,49.950,430.310,46.590,428.650,0.000000100,o_sum=-265.6
+2026-12-30T04:07:02Z,ac4c429-dirty,direct-simd,AMD Ryzen 7 9800X3D 8-Core Processor,seismic_fdtd,G cell-steps/s,16,0.700,4.230,0.670,2.650,0.000000000,ke=1.34
+2026-12-30T04:07:03Z,ac4c429-dirty,direct-simd,AMD Ryzen 7 9800X3D 8-Core Processor,tsunami_swe,G cell-steps/s,16,0.460,3.460,0.620,4.150,0.000000000,vol=1851345.9
+2026-12-30T04:07:04Z,ac4c429-dirty,reg-block-4q,AMD Ryzen 7 9800X3D 8-Core Processor,flash_attn,GFLOP/s,16,58.570,515.280,46.690,441.020,0.000000100,o_sum=-265.6
