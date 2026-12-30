@@ -13,6 +13,7 @@
 import std;
 import os;
 import strbuf;
+import gpu_check;
 import ast;
 import manifest;
 import parser;
@@ -1068,9 +1069,13 @@ fn compile_gpu_kernels(
     format(out, "// Source: ", src_path, "\n\n");
 
     var n_kernels: i64 = 0;
+    var max_smem: i64 = 0;
     for fi in 0..pool.fns.len {
         let fd = pool.fns[fi];
         if is_gpu_kernel_fn(pool, fd) {
+            let smem_b, gok = check_gpu_kernel_safety(pool, fd, err);
+            if !gok { return false; }
+            if smem_b > max_smem { max_smem = smem_b; }
             if !emit_gpu_kernel_shader(pool, fd, helpers_glsl, out, err) { return false; }
             n_kernels += 1;
         }
@@ -1084,6 +1089,6 @@ fn compile_gpu_kernels(
         format(err, "compile-gpu: failed to write ", out_path);
         return false;
     }
-    format(report, "compile-gpu: compiled ", n_kernels, " Goose GPU kernel(s) (+", n_verified, " AnTT-verified, +", n_helpers, " local helpers) -> ", out_path, "\n");
+    format(report, "compile-gpu: compiled ", n_kernels, " Goose GPU kernel(s) (+", n_verified, " AnTT-verified, +", n_helpers, " local helpers; gpu-check: ok, max SMEM ", max_smem, " B <= 48 KB) -> ", out_path, "\n");
     return true;
 }

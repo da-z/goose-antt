@@ -148,9 +148,14 @@ fn rmsnorm_fwd(X: const Vec4[:], G: const Vec4[:], cfg: const u32[:], Y: Vec4[:]
     let C4: u32 = C >> 2;
     let row: u32 = gpu_wg_x();
     let c4: u32 = gpu_lx();
-    if row >= M || c4 >= C4 { return; }
-    let x: Vec4 = X[row * C4 + c4];
-    sRed[c4] = vec4_dot(x, x);
+    if row >= M { return; }
+    var x: Vec4 = vec4(0.0, 0.0, 0.0, 0.0);
+    var dot_x: f32 = 0.0;
+    if c4 < C4 {
+        x = X[row * C4 + c4];
+        dot_x = vec4_dot(x, x);
+    }
+    sRed[c4] = dot_x;
     gpu_barrier();
     var s: u32 = 16;
     while s > 0 {
@@ -160,7 +165,9 @@ fn rmsnorm_fwd(X: const Vec4[:], G: const Vec4[:], cfg: const u32[:], Y: Vec4[:]
     }
     let rstd: f32 = gpu_rsqrt(gt_rmsnorm_denom(sRed[0] / C, 0.000244140625));
     if c4 == 0 { Rstd[row] = rstd; }
-    Y[row * C4 + c4] = vec4_mul(vec4_scale(rstd, x), G[c4]);
+    if c4 < C4 {
+        Y[row * C4 + c4] = vec4_mul(vec4_scale(rstd, x), G[c4]);
+    }
 }
 
 // 4. vec4 1-Warp-Per-Row RMSNorm Backward dX & Coalesced Split-M=16 dG
@@ -180,11 +187,17 @@ fn rmsnorm_bwd_dx(
     let C4: u32 = C >> 2;
     let row: u32 = gpu_wg_x();
     let c4: u32 = gpu_lx();
-    if row >= M || c4 >= C4 { return; }
+    if row >= M { return; }
     let idx: u32 = row * C4 + c4;
-    let x: Vec4 = X[idx];
-    let dy_g: Vec4 = vec4_mul(dY[idx], G[c4]);
-    sDot[c4] = vec4_dot(dy_g, x);
+    var x: Vec4 = vec4(0.0, 0.0, 0.0, 0.0);
+    var dy_g: Vec4 = vec4(0.0, 0.0, 0.0, 0.0);
+    var dot_v: f32 = 0.0;
+    if c4 < C4 {
+        x = X[idx];
+        dy_g = vec4_mul(dY[idx], G[c4]);
+        dot_v = vec4_dot(dy_g, x);
+    }
+    sDot[c4] = dot_v;
     gpu_barrier();
     var s: u32 = 16;
     while s > 0 {
@@ -192,13 +205,15 @@ fn rmsnorm_bwd_dx(
         gpu_barrier();
         s >>= 1;
     }
-    let rstd: f32 = Rstd[row];
-    let scale: f32 = sDot[0] * (rstd * rstd / C);
-    let gx: Vec4 = vec4_scale(rstd, vec4_sub(dy_g, vec4_scale(scale, x)));
-    if add_dx != 0 {
-        dX[idx] = vec4_add(dX[idx], gx);
-    } else {
-        dX[idx] = gx;
+    if c4 < C4 {
+        let rstd: f32 = Rstd[row];
+        let scale: f32 = sDot[0] * (rstd * rstd / C);
+        let gx: Vec4 = vec4_scale(rstd, vec4_sub(dy_g, vec4_scale(scale, x)));
+        if add_dx != 0 {
+            dX[idx] = vec4_add(dX[idx], gx);
+        } else {
+            dX[idx] = gx;
+        }
     }
 }
 

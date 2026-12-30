@@ -541,11 +541,16 @@ void main() {
     uint C4 = (C >> 2u);
     uint row = gl_WorkGroupID.x;
     uint c4 = gl_LocalInvocationID.x;
-    if (((row >= M) || (c4 >= C4))) {
+    if ((row >= M)) {
         return;
     }
-    vec4 x = X[((row * C4) + c4)];
-    sRed[c4] = dot(x, x);
+    vec4 x = vec4(0.0, 0.0, 0.0, 0.0);
+    float dot_x = 0.0;
+    if ((c4 < C4)) {
+        x = X[((row * C4) + c4)];
+        dot_x = dot(x, x);
+    }
+    sRed[c4] = dot_x;
     barrier();
     uint s = 16u;
     while ((s > 0u)) {
@@ -559,7 +564,9 @@ void main() {
     if ((c4 == 0u)) {
         Rstd[row] = rstd;
     }
-    Y[((row * C4) + c4)] = ((rstd * x) * G[c4]);
+    if ((c4 < C4)) {
+        Y[((row * C4) + c4)] = ((rstd * x) * G[c4]);
+    }
 }
 """);
 
@@ -632,13 +639,19 @@ void main() {
     uint C4 = (C >> 2u);
     uint row = gl_WorkGroupID.x;
     uint c4 = gl_LocalInvocationID.x;
-    if (((row >= M) || (c4 >= C4))) {
+    if ((row >= M)) {
         return;
     }
     uint idx = ((row * C4) + c4);
-    vec4 x = X[idx];
-    vec4 dy_g = (dY[idx] * G[c4]);
-    sDot[c4] = dot(dy_g, x);
+    vec4 x = vec4(0.0, 0.0, 0.0, 0.0);
+    vec4 dy_g = vec4(0.0, 0.0, 0.0, 0.0);
+    float dot_v = 0.0;
+    if ((c4 < C4)) {
+        x = X[idx];
+        dy_g = (dY[idx] * G[c4]);
+        dot_v = dot(dy_g, x);
+    }
+    sDot[c4] = dot_v;
     barrier();
     uint s = 16u;
     while ((s > 0u)) {
@@ -648,13 +661,15 @@ void main() {
         barrier();
         s >>= 1u;
     }
-    float rstd = Rstd[row];
-    float scale = (sDot[0u] * ((rstd * rstd) / C));
-    vec4 gx = (rstd * (dy_g - (scale * x)));
-    if ((add_dx != 0u)) {
-        dX[idx] = (dX[idx] + gx);
-    } else {
-        dX[idx] = gx;
+    if ((c4 < C4)) {
+        float rstd = Rstd[row];
+        float scale = (sDot[0u] * ((rstd * rstd) / C));
+        vec4 gx = (rstd * (dy_g - (scale * x)));
+        if ((add_dx != 0u)) {
+            dX[idx] = (dX[idx] + gx);
+        } else {
+            dX[idx] = gx;
+        }
     }
 }
 """);
