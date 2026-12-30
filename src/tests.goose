@@ -263,6 +263,60 @@ fn test_gpu_safety_checker() {
         let smem_b, ok = check_gpu_kernel_safety(pool, pool.fns[0], err);
         check_true(ok && smem_b == 96, "exact F16(32B) + Vec4(64B) = 96B");
     }
+    // 11. Reject cross-warp SMEM WAR race: broadcast read sRed[0] followed by sRed[lx] write with no barrier
+    {
+        var pool = AstPool {};
+        var err: u8[>..] = [];
+        let src = "fn bad_war(out: distinct f32[:]) { gpu_workgroup(64, 1, 1); var sRed: f32[64] = [0.0; 64]; let lx: u32 = gpu_lx(); sRed[lx] = 1.0; gpu_barrier(); let mx: f32 = sRed[0]; sRed[lx] = mx; out[lx] = sRed[lx]; }";
+        check_true(parse_goose(src, "t.goose", "t.goose", pool, err) >= 0, "parse bad_war");
+        let _, ok = check_gpu_kernel_safety(pool, pool.fns[0], err);
+        check_true(!ok, "reject cross-warp SMEM WAR race on sRed[0]");
+    }
+    // 12. Accept broadcast read sRed[0] followed by gpu_barrier() before sRed[lx] write
+    {
+        var pool = AstPool {};
+        var err: u8[>..] = [];
+        let src = "fn good_war(out: distinct f32[:]) { gpu_workgroup(64, 1, 1); var sRed: f32[64] = [0.0; 64]; let lx: u32 = gpu_lx(); sRed[lx] = 1.0; gpu_barrier(); let mx: f32 = sRed[0]; gpu_barrier(); sRed[lx] = mx; gpu_barrier(); out[lx] = sRed[0]; }";
+        check_true(parse_goose(src, "t.goose", "t.goose", pool, err) >= 0, "parse good_war");
+        let _, ok = check_gpu_kernel_safety(pool, pool.fns[0], err);
+        check_true(ok, "accept barrier-separated SMEM read-then-write");
+    }
+    // 13. Reject cross-warp SMEM RAW race: write sRed[lx] followed by broadcast read sRed[0] with no barrier
+    {
+        var pool = AstPool {};
+        var err: u8[>..] = [];
+        let src = "fn bad_raw(out: distinct f32[:]) { gpu_workgroup(64, 1, 1); var sRed: f32[64] = [0.0; 64]; let lx: u32 = gpu_lx(); sRed[lx] = 1.0; out[lx] = sRed[0]; }";
+        check_true(parse_goose(src, "t.goose", "t.goose", pool, err) >= 0, "parse bad_raw");
+        let _, ok = check_gpu_kernel_safety(pool, pool.fns[0], err);
+        check_true(!ok, "reject cross-warp SMEM RAW race without barrier");
+    }
+    // 14. Reject loop back-edge WAR race: missing gpu_barrier() at end of tiled loop
+    {
+        var pool = AstPool {};
+        var err: u8[>..] = [];
+        let src = "fn bad_loop_war(out: distinct f32[:]) { gpu_workgroup(64, 1, 1); var sT: f32[64] = [0.0; 64]; let lx: u32 = gpu_lx(); var acc: f32 = 0.0; for k in 0..4 { sT[lx] = 1.0; gpu_barrier(); acc = acc + sT[0]; } out[lx] = acc; }";
+        check_true(parse_goose(src, "t.goose", "t.goose", pool, err) >= 0, "parse bad_loop_war");
+        let _, ok = check_gpu_kernel_safety(pool, pool.fns[0], err);
+        check_true(!ok, "reject loop back-edge SMEM WAR race");
+    }
+    // 15. Accept tiled loop with end-of-loop gpu_barrier()
+    {
+        var pool = AstPool {};
+        var err: u8[>..] = [];
+        let src = "fn good_loop_war(out: distinct f32[:]) { gpu_workgroup(64, 1, 1); var sT: f32[64] = [0.0; 64]; let lx: u32 = gpu_lx(); var acc: f32 = 0.0; for k in 0..4 { sT[lx] = 1.0; gpu_barrier(); acc = acc + sT[0]; gpu_barrier(); } out[lx] = acc; }";
+        check_true(parse_goose(src, "t.goose", "t.goose", pool, err) >= 0, "parse good_loop_war");
+        let _, ok = check_gpu_kernel_safety(pool, pool.fns[0], err);
+        check_true(ok, "accept tiled loop with end-of-loop gpu_barrier()");
+    }
+    // 16. Reject coop_load_a_row RAW race (no barrier between sA write and coop_load)
+    {
+        var pool = AstPool {};
+        var err: u8[>..] = [];
+        let src = "fn bad_coop_raw(out: distinct f32[:]) { gpu_workgroup(32, 4, 1); var sA: F16[256] = [0; 256]; let lx: u32 = gpu_lx(); sA[lx] = 0; coop_load_a_row(a0, sA, 0, 16); out[lx] = 1.0; }";
+        check_true(parse_goose(src, "t.goose", "t.goose", pool, err) >= 0, "parse bad_coop_raw");
+        let _, ok = check_gpu_kernel_safety(pool, pool.fns[0], err);
+        check_true(!ok, "reject coop_load_a_row RAW race without barrier");
+    }
 }
 
 fn main() {

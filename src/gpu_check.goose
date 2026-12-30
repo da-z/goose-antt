@@ -10,7 +10,11 @@
 //      invocations in [1, 1024] and total hoisted shared memory <= 49,152 bytes (48 KB).
 //   3. Static constant shared-memory bounds: rejects any constant index `s_arr[K]` with
 //      `K < 0 || K >= len(s_arr)`.
-//   4. Unique buffer parameter names.
+//   4. Static barrier-epoch shared-memory RAW/WAR data-race verification: tracks per-array
+//      uniform/divergent reads and writes between workgroup barriers (including across
+//      `for`/`while` loop back-edges and `coop_load_*`/`coop_store_*` calls) and rejects
+//      unsynchronized write-then-broadcast-read (RAW) and broadcast-read-then-write (WAR) races.
+//   5. Unique buffer parameter names.
 
 import ast;
 
@@ -218,37 +222,49 @@ recursive fn check_if_safety(
     subgroup_mode: bool,
     ly_is_uniform: bool,
     smems: const SmemDecl[:],
+    ep: SmemSlot[16]&,
     fname: const u8[:],
     err: u8[>..]&,
 ) -> bool {
     let ex = pool.exprs[if_eid];
     if ex.kind != EX_IF { return true; }
-    if !subgroup_mode && !check_expr_smem_bounds(pool, ex.a, smems, fname, err) { return false; }
+    if !subgroup_mode {
+        if !check_expr_smem_bounds(pool, ex.a, smems, fname, err) { return false; }
+        if !check_expr_smem_reads(pool, ex.a, in_div, div_vars, smems, ep, fname, err) { return false; }
+    }
     let cond_div = in_div || expr_is_divergent(pool, ex.a, div_vars, ly_is_uniform);
 
     var then_ret = div_ret;
     var then_ctrl = div_ctrl;
+    var then_ep = ep;
     if ex.b != NO_ID && ex.b < pool.exprs.len {
         if pool.exprs[ex.b].kind == EX_BLOCK {
-            if !check_block_safety(pool, ex.b, cond_div, then_ret, then_ctrl, div_vars, subgroup_mode, ly_is_uniform, smems, fname, err) { return false; }
+            if !check_block_safety(pool, ex.b, cond_div, then_ret, then_ctrl, div_vars, subgroup_mode, ly_is_uniform, smems, then_ep, fname, err) { return false; }
         } else if !subgroup_mode {
             if !check_expr_smem_bounds(pool, ex.b, smems, fname, err) { return false; }
+            if !check_expr_smem_reads(pool, ex.b, cond_div, div_vars, smems, then_ep, fname, err) { return false; }
         }
     }
     var else_ret = div_ret;
     var else_ctrl = div_ctrl;
+    var else_ep = ep;
     if ex.c != NO_ID && ex.c < pool.exprs.len {
         let ee = pool.exprs[ex.c];
         if ee.kind == EX_BLOCK {
-            if !check_block_safety(pool, ex.c, cond_div, else_ret, else_ctrl, div_vars, subgroup_mode, ly_is_uniform, smems, fname, err) { return false; }
+            if !check_block_safety(pool, ex.c, cond_div, else_ret, else_ctrl, div_vars, subgroup_mode, ly_is_uniform, smems, else_ep, fname, err) { return false; }
         } else if ee.kind == EX_IF {
-            if !check_if_safety(pool, ex.c, cond_div, else_ret, else_ctrl, div_vars, subgroup_mode, ly_is_uniform, smems, fname, err) { return false; }
+            if !check_if_safety(pool, ex.c, cond_div, else_ret, else_ctrl, div_vars, subgroup_mode, ly_is_uniform, smems, else_ep, fname, err) { return false; }
         } else if !subgroup_mode {
             if !check_expr_smem_bounds(pool, ex.c, smems, fname, err) { return false; }
+            if !check_expr_smem_reads(pool, ex.c, cond_div, div_vars, smems, else_ep, fname, err) { return false; }
         }
     }
     if then_ret || else_ret { div_ret = true; }
     if then_ctrl || else_ctrl { div_ctrl = true; }
+    if !subgroup_mode {
+        ep = then_ep;
+        smem_epoch_merge(ep, else_ep, smems.len);
+    }
     return true;
 }
 
@@ -262,6 +278,7 @@ recursive fn check_block_safety(
     subgroup_mode: bool,
     ly_is_uniform: bool,
     smems: const SmemDecl[:],
+    ep: SmemSlot[16]&,
     fname: const u8[:],
     err: u8[>..]&,
 ) -> bool {
@@ -272,7 +289,10 @@ recursive fn check_block_safety(
     for si in 0..body.b {
         let st = pool.stmts[pool.stmt_ids[body.a + si]];
         if st.kind == ST_LET {
-            if !subgroup_mode && !check_expr_smem_bounds(pool, st.a, smems, fname, err) { return false; }
+            if !subgroup_mode {
+                if !check_expr_smem_bounds(pool, st.a, smems, fname, err) { return false; }
+                if !check_expr_smem_reads(pool, st.a, in_div, div_vars, smems, ep, fname, err) { return false; }
+            }
             if st.list_len == 1 {
                 if in_div || expr_is_divergent(pool, st.a, div_vars, ly_is_uniform) {
                     add_div_sym(div_vars, pool, pool.syms[st.list_off]);
@@ -282,15 +302,29 @@ recursive fn check_block_safety(
             if !subgroup_mode {
                 if !check_expr_smem_bounds(pool, st.b, smems, fname, err) { return false; }
                 if !check_expr_smem_bounds(pool, st.a, smems, fname, err) { return false; }
+                if !check_expr_smem_reads(pool, st.a, in_div, div_vars, smems, ep, fname, err) { return false; }
+                if st.b != NO_ID && st.b < pool.exprs.len && pool.exprs[st.b].kind == EX_INDEX {
+                    if !check_expr_smem_reads(pool, pool.exprs[st.b].b, in_div, div_vars, smems, ep, fname, err) { return false; }
+                }
             }
             let rsym, rok = lhs_root_sym(pool, st.b);
-            if rok && !is_smem_sym(smems, pool, rsym) && (in_div || expr_is_divergent(pool, st.a, div_vars, ly_is_uniform) || expr_is_divergent(pool, st.b, div_vars, ly_is_uniform)) {
-                add_div_sym(div_vars, pool, rsym);
+            if rok {
+                if !subgroup_mode {
+                    let sidx = find_smem_idx(smems, pool, sym_str(pool.arena, rsym));
+                    if sidx >= 0 {
+                        if !smem_record_write(pool, smems, ep, sidx, st.line, fname, err) { return false; }
+                    }
+                }
+                if !is_smem_sym(smems, pool, rsym) && (in_div || expr_is_divergent(pool, st.a, div_vars, ly_is_uniform) || expr_is_divergent(pool, st.b, div_vars, ly_is_uniform)) {
+                    add_div_sym(div_vars, pool, rsym);
+                }
             }
         } else if st.kind == ST_RETURN {
             if !subgroup_mode {
                 for ri in 0..st.list_len {
-                    if !check_expr_smem_bounds(pool, pool.expr_ids[st.list_off + ri], smems, fname, err) { return false; }
+                    let re = pool.expr_ids[st.list_off + ri];
+                    if !check_expr_smem_bounds(pool, re, smems, fname, err) { return false; }
+                    if !check_expr_smem_reads(pool, re, in_div, div_vars, smems, ep, fname, err) { return false; }
                 }
             }
             if in_div { div_ret = true; }
@@ -300,12 +334,14 @@ recursive fn check_block_safety(
             if !subgroup_mode {
                 if !check_expr_smem_bounds(pool, st.a, smems, fname, err) { return false; }
                 if !check_expr_smem_bounds(pool, st.b, smems, fname, err) { return false; }
+                if !check_expr_smem_reads(pool, st.a, in_div, div_vars, smems, ep, fname, err) { return false; }
+                if !check_expr_smem_reads(pool, st.b, in_div, div_vars, smems, ep, fname, err) { return false; }
             }
             // `par for` (st.flag1) lowers to a per-thread gid + divergent `if (idx >= hi) return;`.
             let is_par = st.flag1;
             var loop_ctrl = false;
-            // 2-pass loop check: pass 1 collects back-edge `break`/`continue` and loop-carried divergence;
-            // pass 2 verifies barriers with both propagated across the back-edge.
+            // 2-pass loop check: pass 1 collects back-edge `break`/`continue`, loop-carried divergence,
+            // and end-of-iteration SMEM epoch state; pass 2 verifies barriers & back-edge SMEM RAW/WAR races.
             for _ in 0..2 {
                 let loop_div = in_div || is_par
                     || expr_is_divergent(pool, st.a, div_vars, ly_is_uniform)
@@ -313,14 +349,17 @@ recursive fn check_block_safety(
                 if loop_div {
                     add_div_sym(div_vars, pool, st.sym);
                 }
-                if !check_block_safety(pool, st.c, loop_div, div_ret, loop_ctrl, div_vars, subgroup_mode, ly_is_uniform, smems, fname, err) { return false; }
+                if !check_block_safety(pool, st.c, loop_div, div_ret, loop_ctrl, div_vars, subgroup_mode, ly_is_uniform, smems, ep, fname, err) { return false; }
             }
         } else if st.kind == ST_WHILE {
-            if !subgroup_mode && !check_expr_smem_bounds(pool, st.a, smems, fname, err) { return false; }
+            if !subgroup_mode {
+                if !check_expr_smem_bounds(pool, st.a, smems, fname, err) { return false; }
+                if !check_expr_smem_reads(pool, st.a, in_div, div_vars, smems, ep, fname, err) { return false; }
+            }
             var loop_ctrl = false;
             for _ in 0..2 {
                 let loop_div = in_div || expr_is_divergent(pool, st.a, div_vars, ly_is_uniform);
-                if !check_block_safety(pool, st.b, loop_div, div_ret, loop_ctrl, div_vars, subgroup_mode, ly_is_uniform, smems, fname, err) { return false; }
+                if !check_block_safety(pool, st.b, loop_div, div_ret, loop_ctrl, div_vars, subgroup_mode, ly_is_uniform, smems, ep, fname, err) { return false; }
             }
         } else if st.kind == ST_EXPR {
             if st.a != NO_ID && st.a < pool.exprs.len {
@@ -328,16 +367,22 @@ recursive fn check_block_safety(
                 if ex.kind == EX_CALL && ex.a != NO_ID && ex.a < pool.exprs.len && pool.exprs[ex.a].kind == EX_IDENT {
                     let cname = sym_str(pool.arena, pool.exprs[ex.a].sym);
                     let hit = if subgroup_mode { cname == "gpu_subgroup_barrier" } else { is_wg_barrier_name(cname) };
-                    if hit && (in_div || div_ret || div_ctrl) {
-                        format(err, "gpu-check: non-uniform barrier '", cname, "()' in ", fname,
-                               " at line ", st.line, " (inside thread-divergent control flow or after divergent exit)");
-                        return false;
+                    if hit {
+                        if in_div || div_ret || div_ctrl {
+                            format(err, "gpu-check: non-uniform barrier '", cname, "()' in ", fname,
+                                   " at line ", st.line, " (inside thread-divergent control flow or after divergent exit)");
+                            return false;
+                        }
+                        if !subgroup_mode {
+                            smem_epoch_reset(ep, smems.len);
+                        }
                     }
                 }
                 if ex.kind == EX_IF {
-                    if !check_if_safety(pool, st.a, in_div, div_ret, div_ctrl, div_vars, subgroup_mode, ly_is_uniform, smems, fname, err) { return false; }
+                    if !check_if_safety(pool, st.a, in_div, div_ret, div_ctrl, div_vars, subgroup_mode, ly_is_uniform, smems, ep, fname, err) { return false; }
                 } else if !subgroup_mode {
                     if !check_expr_smem_bounds(pool, st.a, smems, fname, err) { return false; }
+                    if !check_expr_smem_reads(pool, st.a, in_div, div_vars, smems, ep, fname, err) { return false; }
                 }
             }
         }
@@ -345,10 +390,171 @@ recursive fn check_block_safety(
     if body.c != NO_ID && body.c < pool.exprs.len {
         let tail = pool.exprs[body.c];
         if tail.kind == EX_IF {
-            if !check_if_safety(pool, body.c, in_div, div_ret, div_ctrl, div_vars, subgroup_mode, ly_is_uniform, smems, fname, err) { return false; }
+            if !check_if_safety(pool, body.c, in_div, div_ret, div_ctrl, div_vars, subgroup_mode, ly_is_uniform, smems, ep, fname, err) { return false; }
         } else if !subgroup_mode {
             if !check_expr_smem_bounds(pool, body.c, smems, fname, err) { return false; }
+            if !check_expr_smem_reads(pool, body.c, in_div, div_vars, smems, ep, fname, err) { return false; }
         }
+    }
+    return true;
+}
+
+fn find_smem_idx(smems: const SmemDecl[:], pool: const AstPool&, name: const u8[:]) -> i64 {
+    for i in 0..smems.len {
+        if sym_str(pool.arena, smems[i].name) == name { return i; }
+    }
+    return -1;
+}
+
+// Per-shared-array access state within the current workgroup barrier epoch (up to 16 SMEM arrays/kernel).
+// Reset on every workgroup-uniform `gpu_barrier()` or `gpu_mem_barrier()`.
+const GPU_MAX_SMEM_ARRAYS: i64 = 16;
+
+struct SmemSlot {
+    rd_unif: bool,  // read at uniform index (or coop_load) in !in_div
+    wr_any: bool,   // written at any index in current epoch
+    rd_line: i64,
+    wr_line: i64,
+}
+
+fn smem_epoch_new() -> SmemSlot[16] {
+    var ep: SmemSlot[16] = [SmemSlot { rd_unif: false, wr_any: false, rd_line: 0, wr_line: 0 }; 16];
+    return ep;
+}
+
+fn smem_epoch_reset(ep: SmemSlot[16]&, n: i64) {
+    let lim = if n < GPU_MAX_SMEM_ARRAYS { n } else { GPU_MAX_SMEM_ARRAYS };
+    for i in 0..lim {
+        ep[i].rd_unif = false;
+        ep[i].wr_any = false;
+        ep[i].rd_line = 0;
+        ep[i].wr_line = 0;
+    }
+}
+
+fn smem_epoch_merge(dst: SmemSlot[16]&, src: const SmemSlot[16]&, n: i64) {
+    let lim = if n < GPU_MAX_SMEM_ARRAYS { n } else { GPU_MAX_SMEM_ARRAYS };
+    for i in 0..lim {
+        if src[i].rd_unif && !dst[i].rd_unif {
+            dst[i].rd_unif = true;
+            dst[i].rd_line = src[i].rd_line;
+        }
+        if src[i].wr_any && !dst[i].wr_any {
+            dst[i].wr_any = true;
+            dst[i].wr_line = src[i].wr_line;
+        }
+    }
+}
+
+fn smem_record_read(
+    pool: const AstPool&,
+    smems: const SmemDecl[:],
+    ep: SmemSlot[16]&,
+    si: i64,
+    is_unif_read: bool,
+    line: i64,
+    fname: const u8[:],
+    err: u8[>..]&,
+) -> bool {
+    if si < 0 || si >= smems.len || si >= GPU_MAX_SMEM_ARRAYS { return true; }
+    if is_unif_read {
+        if ep[si].wr_any {
+            format(err, "gpu-check: shared-memory RAW data race on '", sym_str(pool.arena, smems[si].name),
+                   "' in ", fname, " at line ", line, " (written at line ", ep[si].wr_line,
+                   " without intervening gpu_barrier())");
+            return false;
+        }
+        if !ep[si].rd_unif {
+            ep[si].rd_unif = true;
+            ep[si].rd_line = line;
+        }
+    }
+    return true;
+}
+
+fn smem_record_write(
+    pool: const AstPool&,
+    smems: const SmemDecl[:],
+    ep: SmemSlot[16]&,
+    si: i64,
+    line: i64,
+    fname: const u8[:],
+    err: u8[>..]&,
+) -> bool {
+    if si < 0 || si >= smems.len || si >= GPU_MAX_SMEM_ARRAYS { return true; }
+    if ep[si].rd_unif {
+        format(err, "gpu-check: shared-memory WAR data race on '", sym_str(pool.arena, smems[si].name),
+               "' in ", fname, " at line ", line, " (read at line ", ep[si].rd_line,
+               " without intervening gpu_barrier())");
+        return false;
+    }
+    if !ep[si].wr_any {
+        ep[si].wr_any = true;
+        ep[si].wr_line = line;
+    }
+    return true;
+}
+
+// Scan an RHS expression for SMEM reads (and coop_load / coop_store calls).
+recursive fn check_expr_smem_reads(
+    pool: const AstPool&,
+    eid: i64,
+    in_div: bool,
+    div_vars: const Sym[:],
+    smems: const SmemDecl[:],
+    ep: SmemSlot[16]&,
+    fname: const u8[:],
+    err: u8[>..]&,
+) -> bool {
+    if eid == NO_ID || eid >= pool.exprs.len { return true; }
+    let e = pool.exprs[eid];
+    if e.kind == EX_INDEX {
+        if !check_expr_smem_reads(pool, e.b, in_div, div_vars, smems, ep, fname, err) { return false; }
+        if e.a != NO_ID && e.a < pool.exprs.len && pool.exprs[e.a].kind == EX_IDENT {
+            let si = find_smem_idx(smems, pool, sym_str(pool.arena, pool.exprs[e.a].sym));
+            if si >= 0 {
+                let idx_unif = !in_div && !expr_is_divergent(pool, e.b, div_vars, false);
+                return smem_record_read(pool, smems, ep, si, idx_unif, e.line, fname, err);
+            }
+        }
+        return check_expr_smem_reads(pool, e.a, in_div, div_vars, smems, ep, fname, err);
+    }
+    if e.kind == EX_UNARY || e.kind == EX_CAST || e.kind == EX_FIELD {
+        return check_expr_smem_reads(pool, e.a, in_div, div_vars, smems, ep, fname, err);
+    }
+    if e.kind == EX_BINARY {
+        return check_expr_smem_reads(pool, e.a, in_div, div_vars, smems, ep, fname, err)
+            && check_expr_smem_reads(pool, e.b, in_div, div_vars, smems, ep, fname, err);
+    }
+    if e.kind == EX_CALL {
+        if e.a != NO_ID && e.a < pool.exprs.len && pool.exprs[e.a].kind == EX_IDENT {
+            let cname = sym_str(pool.arena, pool.exprs[e.a].sym);
+            if (cname == "coop_load_a_row" || cname == "coop_load_b_row") && e.list_len >= 2 {
+                let arg1 = pool.expr_ids[e.list_off + 1];
+                if arg1 != NO_ID && arg1 < pool.exprs.len && pool.exprs[arg1].kind == EX_IDENT {
+                    let si = find_smem_idx(smems, pool, sym_str(pool.arena, pool.exprs[arg1].sym));
+                    if !smem_record_read(pool, smems, ep, si, !in_div, e.line, fname, err) { return false; }
+                }
+            } else if cname == "coop_store_c_row" && e.list_len >= 2 {
+                let arg1 = pool.expr_ids[e.list_off + 1];
+                if arg1 != NO_ID && arg1 < pool.exprs.len && pool.exprs[arg1].kind == EX_IDENT {
+                    let si = find_smem_idx(smems, pool, sym_str(pool.arena, pool.exprs[arg1].sym));
+                    if !smem_record_write(pool, smems, ep, si, e.line, fname, err) { return false; }
+                }
+            }
+        }
+        for i in 0..e.list_len {
+            if !check_expr_smem_reads(pool, pool.expr_ids[e.list_off + i], in_div, div_vars, smems, ep, fname, err) {
+                return false;
+            }
+        }
+        return true;
+    }
+    if e.kind == EX_IF {
+        if !check_expr_smem_reads(pool, e.a, in_div, div_vars, smems, ep, fname, err) { return false; }
+        let cdiv = in_div || expr_is_divergent(pool, e.a, div_vars, false);
+        return check_expr_smem_reads(pool, e.b, cdiv, div_vars, smems, ep, fname, err)
+            && check_expr_smem_reads(pool, e.c, cdiv, div_vars, smems, ep, fname, err);
     }
     return true;
 }
@@ -433,11 +639,12 @@ fn check_gpu_kernel_safety(
         return total_smem, false;
     }
 
-    // 3. Check workgroup-uniform barrier placement & static constant SMEM bounds
+    // 3. Check workgroup-uniform barrier placement, static SMEM bounds, and barrier-epoch SMEM RAW/WAR races
     var wg_div_vars: Sym[>..] = [];
     var wg_div_ret = false;
     var wg_div_ctrl = false;
-    if !check_block_safety(pool, fd.body_expr, false, wg_div_ret, wg_div_ctrl, wg_div_vars, false, false, smems, fname, err) {
+    var wg_ep = smem_epoch_new();
+    if !check_block_safety(pool, fd.body_expr, false, wg_div_ret, wg_div_ctrl, wg_div_vars, false, false, smems, wg_ep, fname, err) {
         return total_smem, false;
     }
     // 4. Check subgroup-uniform barrier placement (`gpu_ly()` is subgroup-uniform iff wg_x >= 32 && wg_x % 32 == 0)
@@ -445,7 +652,8 @@ fn check_gpu_kernel_safety(
     var sg_div_vars: Sym[>..] = [];
     var sg_div_ret = false;
     var sg_div_ctrl = false;
-    if !check_block_safety(pool, fd.body_expr, false, sg_div_ret, sg_div_ctrl, sg_div_vars, true, ly_sg_uniform, smems, fname, err) {
+    var sg_ep = smem_epoch_new();
+    if !check_block_safety(pool, fd.body_expr, false, sg_div_ret, sg_div_ctrl, sg_div_vars, true, ly_sg_uniform, smems, sg_ep, fname, err) {
         return total_smem, false;
     }
 
