@@ -831,6 +831,14 @@ fn parse_engine_output(
         var da: u8[>..] = []; format(da, "y_sum=", token_after(line, "checksum=")); set_s64(diag_a, da);
         return true;
     }
+    if pkg == "int4_gemv" {
+        let gf, ok1 = parse_after(line, "metric=");
+        let er, ok2 = parse_after(line, "err=");
+        if !(ok1 && ok2) { return false; }
+        val_a = gf; err_a = er;
+        var da: u8[>..] = []; format(da, "y_sum=", token_after(line, "checksum=")); set_s64(diag_a, da);
+        return true;
+    }
     return false;
 }
 
@@ -962,6 +970,7 @@ fn benchmark_engine(
     else if spec.pkg == "ppr_push" { unit_a = "G eff-edges/s"; }
     else if spec.pkg == "mla_attn" { unit_a = "G eff-FLOP/s"; }
     else if spec.pkg == "moe_fused" { unit_a = "GFLOP/s"; }
+    else if spec.pkg == "int4_gemv" { unit_a = "G eff-FLOP/s"; }
 
     var m1 = MetricResult {
         benchmark: [], unit: [], threads_mt: mt_th,
@@ -992,7 +1001,7 @@ fn benchmark_engine(
 // ---------------------------------------------------------------------------
 
 fn cmd_run(only: const u8[:], n_runs: i64, do_record: bool, label: const u8[:], strict: bool) -> i64 {
-    let specs: EngineSpec[43] = [
+    let specs: EngineSpec[44] = [
         EngineSpec { pkg: "dna_align", mt_threads: 16, metric_a: "dna_align:sw64", metric_b: "dna_align:myers64x8" },
         EngineSpec { pkg: "hodgkin_huxley", mt_threads: 16, metric_a: "hodgkin_huxley", metric_b: "" },
         EngineSpec { pkg: "molecular_dynamics", mt_threads: 8, metric_a: "molecular_dynamics", metric_b: "" },
@@ -1036,6 +1045,7 @@ fn cmd_run(only: const u8[:], n_runs: i64, do_record: bool, label: const u8[:], 
         EngineSpec { pkg: "ppr_push", mt_threads: 16, metric_a: "ppr_push", metric_b: "" },
         EngineSpec { pkg: "mla_attn", mt_threads: 16, metric_a: "mla_attn", metric_b: "" },
         EngineSpec { pkg: "moe_fused", mt_threads: 16, metric_a: "moe_fused", metric_b: "" },
+        EngineSpec { pkg: "int4_gemv", mt_threads: 16, metric_a: "int4_gemv", metric_b: "" },
     ];
 
     let cc = detect_cc();
