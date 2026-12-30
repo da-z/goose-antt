@@ -19,6 +19,13 @@ import vk_compute;
 import nanogpt_shaders;
 import deepseek_shaders;
 import deepseek_v4_shaders;
+import deepseek_v4_tc_shaders;
+
+fn make_gemm_pipe(tc_blob: const u8[:], fp32_blob: const u8[:]) -> i64 {
+    let p = vk_pipe_create(tc_blob, 3, 1);
+    if p >= 0 { return p; }
+    return vk_pipe_create(fp32_blob, 3, 1);
+}
 
 struct ParamBuf {
     n: i64,
@@ -341,11 +348,11 @@ fn main() {
     // Global Latent KV Projection (after Encoder Layer 0!)
     let pi_enc_col = vk_pipe_create(SHADER_V4_MHC_COLLAPSE, 2, 1);
     let _ = vk_pipe_bind(pi_enc_col, [g_S[2], cfg_bt], [g_enc_out]);
-    let pi_glob_kv_f = vk_pipe_create(SHADER_GEMM_FWD_V4, 3, 1);
+    let pi_glob_kv_f = make_gemm_pipe(SHADER_V4_TC_GEMM_FWD, SHADER_GEMM_FWD_V4);
     let _ = vk_pipe_bind(pi_glob_kv_f, [g_enc_out, p_wdkv_glob.w, cfg_cd], [g_ckv_glob]);
-    let pi_glob_kv_dx = vk_pipe_create(SHADER_GEMM_BWD_DX_V4, 3, 1);
+    let pi_glob_kv_dx = make_gemm_pipe(SHADER_V4_TC_GEMM_BWD_DX, SHADER_GEMM_BWD_DX_V4);
     let _ = vk_pipe_bind(pi_glob_kv_dx, [g_dckv_glob, p_wdkv_glob.w, cfg_cd], [g_dx_tmp]);
-    let pi_glob_kv_dw = vk_pipe_create(SHADER_GEMM_BWD_DW_V4, 3, 1);
+    let pi_glob_kv_dw = make_gemm_pipe(SHADER_V4_TC_GEMM_BWD_DW, SHADER_GEMM_BWD_DW_V4);
     let _ = vk_pipe_bind(pi_glob_kv_dw, [g_enc_out, g_dckv_glob, cfg_cd], [g_dw_part]);
     let pi_glob_kv_dwr = vk_pipe_create(SHADER_SPLITK_REDUCE, 2, 1);
     let _ = vk_pipe_bind(pi_glob_kv_dwr, [g_dw_part, cfg_cd], [p_wdkv_glob.dw]);
@@ -375,24 +382,24 @@ fn main() {
     let _ = vk_pipe_bind(pi_fin_col, [g_S[6], cfg_bt], [g_final_x]);
     let pi_lnf_f = vk_pipe_create(SHADER_RMSNORM_FWD, 3, 2);
     let _ = vk_pipe_bind(pi_lnf_f, [g_final_x, p_lnf.w, cfg_rms], [g_lnfy, g_rstdf]);
-    let pi_lmh_f = vk_pipe_create(SHADER_GEMM_FWD_V4, 3, 1);
+    let pi_lmh_f = make_gemm_pipe(SHADER_V4_TC_GEMM_FWD, SHADER_GEMM_FWD_V4);
     let _ = vk_pipe_bind(pi_lmh_f, [g_lnfy, p_lmh.w, cfg_lmh], [g_logits]);
     let pi_ce = vk_pipe_create(SHADER_CE, 3, 2);
     let _ = vk_pipe_bind(pi_ce, [g_logits, g_tgt, cfg_ce], [g_dlogits, g_losses]);
-    let pi_draft_f = vk_pipe_create(SHADER_GEMM_FWD_V4, 3, 1);
+    let pi_draft_f = make_gemm_pipe(SHADER_V4_TC_GEMM_FWD, SHADER_GEMM_FWD_V4);
     let _ = vk_pipe_bind(pi_draft_f, [g_lnfy, p_draft.w, cfg_lmh], [g_draft_logits]);
     let pi_draft_ce = vk_pipe_create(SHADER_V4_DRAFT_CE, 2, 1);
     let _ = vk_pipe_bind(pi_draft_ce, [g_draft_logits, g_tok], [g_ddraft_logits]);
 
-    let pi_lmh_dx = vk_pipe_create(SHADER_GEMM_BWD_DX_V4, 3, 1);
+    let pi_lmh_dx = make_gemm_pipe(SHADER_V4_TC_GEMM_BWD_DX, SHADER_GEMM_BWD_DX_V4);
     let _ = vk_pipe_bind(pi_lmh_dx, [g_dlogits, p_lmh.w, cfg_lmh], [g_dx2]);
-    let pi_lmh_dw = vk_pipe_create(SHADER_GEMM_BWD_DW_V4, 3, 1);
+    let pi_lmh_dw = make_gemm_pipe(SHADER_V4_TC_GEMM_BWD_DW, SHADER_GEMM_BWD_DW_V4);
     let _ = vk_pipe_bind(pi_lmh_dw, [g_lnfy, g_dlogits, cfg_lmh], [g_dw_part]);
     let pi_lmh_dwr = vk_pipe_create(SHADER_SPLITK_REDUCE, 2, 1);
     let _ = vk_pipe_bind(pi_lmh_dwr, [g_dw_part, cfg_lmh], [p_lmh.dw]);
-    let pi_drf_dx = vk_pipe_create(SHADER_GEMM_BWD_DX_V4, 3, 1);
+    let pi_drf_dx = make_gemm_pipe(SHADER_V4_TC_GEMM_BWD_DX, SHADER_GEMM_BWD_DX_V4);
     let _ = vk_pipe_bind(pi_drf_dx, [g_ddraft_logits, p_draft.w, cfg_lmh], [g_dx_tmp]);
-    let pi_drf_dw = vk_pipe_create(SHADER_GEMM_BWD_DW_V4, 3, 1);
+    let pi_drf_dw = make_gemm_pipe(SHADER_V4_TC_GEMM_BWD_DW, SHADER_GEMM_BWD_DW_V4);
     let _ = vk_pipe_bind(pi_drf_dw, [g_lnfy, g_ddraft_logits, cfg_lmh], [g_dw_part]);
     let pi_drf_dwr = vk_pipe_create(SHADER_SPLITK_REDUCE, 2, 1);
     let _ = vk_pipe_bind(pi_drf_dwr, [g_dw_part, cfg_lmh], [p_draft.dw]);
@@ -408,13 +415,13 @@ fn main() {
     let _ = vk_pipe_bind(pi_dS_init, [g_dx, cfg_bt], [g_dS_a]);
 
     // Encoder Layer 0 SWA pipes
-    let pi_enc_qkv_f = vk_pipe_create(SHADER_GEMM_FWD_V4, 3, 1);
+    let pi_enc_qkv_f = make_gemm_pipe(SHADER_V4_TC_GEMM_FWD, SHADER_GEMM_FWD_V4);
     let _ = vk_pipe_bind(pi_enc_qkv_f, [g_ln1y[0], p_enc_qkv.w, cfg_qkv], [g_qkv[0]]);
     let pi_enc_swa_f = vk_pipe_create(SHADER_V4_SWA_FWD, 1, 2);
     let _ = vk_pipe_bind(pi_enc_swa_f, [g_qkv[0]], [g_att[0], g_P[0]]);
-    let pi_enc_qkv_dx = vk_pipe_create(SHADER_GEMM_BWD_DX_V4, 3, 1);
+    let pi_enc_qkv_dx = make_gemm_pipe(SHADER_V4_TC_GEMM_BWD_DX, SHADER_GEMM_BWD_DX_V4);
     let _ = vk_pipe_bind(pi_enc_qkv_dx, [g_dqkv, p_enc_qkv.w, cfg_qkv], [g_dx2]);
-    let pi_enc_qkv_dw = vk_pipe_create(SHADER_GEMM_BWD_DW_V4, 3, 1);
+    let pi_enc_qkv_dw = make_gemm_pipe(SHADER_V4_TC_GEMM_BWD_DW, SHADER_GEMM_BWD_DW_V4);
     let _ = vk_pipe_bind(pi_enc_qkv_dw, [g_ln1y[0], g_dqkv, cfg_qkv], [g_dw_part]);
     let pi_enc_qkv_dwr = vk_pipe_create(SHADER_SPLITK_REDUCE, 2, 1);
     let _ = vk_pipe_bind(pi_enc_qkv_dwr, [g_dw_part, cfg_qkv], [p_enc_qkv.dw]);
@@ -427,34 +434,34 @@ fn main() {
     var pi_dec_wq_dx: i64[2] = [0; 2];  var pi_dec_wq_dw: i64[2] = [0; 2];  var pi_dec_wq_dwr: i64[2] = [0; 2];
     for d in 0..2 {
         let l = d + 1;
-        pi_dec_wq_f[d] = vk_pipe_create(SHADER_GEMM_FWD_V4, 3, 1);
+        pi_dec_wq_f[d] = make_gemm_pipe(SHADER_V4_TC_GEMM_FWD, SHADER_GEMM_FWD_V4);
         let _ = vk_pipe_bind(pi_dec_wq_f[d], [g_ln1y[l], p_dec_wq[d].w, cfg_cc], [g_dec_q[d]]);
-        pi_dec_wuk_f[d] = vk_pipe_create(SHADER_GEMM_FWD_V4, 3, 1);
+        pi_dec_wuk_f[d] = make_gemm_pipe(SHADER_V4_TC_GEMM_FWD, SHADER_GEMM_FWD_V4);
         let _ = vk_pipe_bind(pi_dec_wuk_f[d], [g_ckv_glob, p_dec_wuk[d].w, cfg_dc], [g_dec_k[d]]);
-        pi_dec_wuv_f[d] = vk_pipe_create(SHADER_GEMM_FWD_V4, 3, 1);
+        pi_dec_wuv_f[d] = make_gemm_pipe(SHADER_V4_TC_GEMM_FWD, SHADER_GEMM_FWD_V4);
         let _ = vk_pipe_bind(pi_dec_wuv_f[d], [g_ckv_glob, p_dec_wuv[d].w, cfg_dc], [g_dec_v[d]]);
         pi_dec_pack[d] = vk_pipe_create(SHADER_DS_PACK_QKV, 3, 1);
         let _ = vk_pipe_bind(pi_dec_pack[d], [g_dec_q[d], g_dec_k[d], g_dec_v[d]], [g_qkv[l]]);
         pi_dec_att_f[d] = vk_pipe_create(SHADER_ATTN_FWD, 2, 2);
         let _ = vk_pipe_bind(pi_dec_att_f[d], [g_qkv[l], cfg_att], [g_att[l], g_P[l]]);
 
-        pi_dec_wuk_dx[d] = vk_pipe_create(SHADER_GEMM_BWD_DX_V4, 3, 1);
+        pi_dec_wuk_dx[d] = make_gemm_pipe(SHADER_V4_TC_GEMM_BWD_DX, SHADER_GEMM_BWD_DX_V4);
         let _ = vk_pipe_bind(pi_dec_wuk_dx[d], [g_dk, p_dec_wuk[d].w, cfg_dc], [g_dckv_k]);
-        pi_dec_wuk_dw[d] = vk_pipe_create(SHADER_GEMM_BWD_DW_V4, 3, 1);
+        pi_dec_wuk_dw[d] = make_gemm_pipe(SHADER_V4_TC_GEMM_BWD_DW, SHADER_GEMM_BWD_DW_V4);
         let _ = vk_pipe_bind(pi_dec_wuk_dw[d], [g_ckv_glob, g_dk, cfg_dc], [g_dw_part]);
         pi_dec_wuk_dwr[d] = vk_pipe_create(SHADER_SPLITK_REDUCE, 2, 1);
         let _ = vk_pipe_bind(pi_dec_wuk_dwr[d], [g_dw_part, cfg_dc], [p_dec_wuk[d].dw]);
 
-        pi_dec_wuv_dx[d] = vk_pipe_create(SHADER_GEMM_BWD_DX_V4, 3, 1);
+        pi_dec_wuv_dx[d] = make_gemm_pipe(SHADER_V4_TC_GEMM_BWD_DX, SHADER_GEMM_BWD_DX_V4);
         let _ = vk_pipe_bind(pi_dec_wuv_dx[d], [g_dv, p_dec_wuv[d].w, cfg_dc], [g_dckv_v]);
-        pi_dec_wuv_dw[d] = vk_pipe_create(SHADER_GEMM_BWD_DW_V4, 3, 1);
+        pi_dec_wuv_dw[d] = make_gemm_pipe(SHADER_V4_TC_GEMM_BWD_DW, SHADER_GEMM_BWD_DW_V4);
         let _ = vk_pipe_bind(pi_dec_wuv_dw[d], [g_ckv_glob, g_dv, cfg_dc], [g_dw_part]);
         pi_dec_wuv_dwr[d] = vk_pipe_create(SHADER_SPLITK_REDUCE, 2, 1);
         let _ = vk_pipe_bind(pi_dec_wuv_dwr[d], [g_dw_part, cfg_dc], [p_dec_wuv[d].dw]);
 
-        pi_dec_wq_dx[d] = vk_pipe_create(SHADER_GEMM_BWD_DX_V4, 3, 1);
+        pi_dec_wq_dx[d] = make_gemm_pipe(SHADER_V4_TC_GEMM_BWD_DX, SHADER_GEMM_BWD_DX_V4);
         let _ = vk_pipe_bind(pi_dec_wq_dx[d], [g_dq, p_dec_wq[d].w, cfg_cc], [g_dx2]);
-        pi_dec_wq_dw[d] = vk_pipe_create(SHADER_GEMM_BWD_DW_V4, 3, 1);
+        pi_dec_wq_dw[d] = make_gemm_pipe(SHADER_V4_TC_GEMM_BWD_DW, SHADER_GEMM_BWD_DW_V4);
         let _ = vk_pipe_bind(pi_dec_wq_dw[d], [g_ln1y[l], g_dq, cfg_cc], [g_dw_part]);
         pi_dec_wq_dwr[d] = vk_pipe_create(SHADER_SPLITK_REDUCE, 2, 1);
         let _ = vk_pipe_bind(pi_dec_wq_dwr[d], [g_dw_part, cfg_cc], [p_dec_wq[d].dw]);
@@ -483,7 +490,7 @@ fn main() {
         let _ = vk_pipe_bind(pi_col1[l], [g_S[l * 2], cfg_bt], [g_xin1[l]]);
         pi_ln1_f[l] = vk_pipe_create(SHADER_RMSNORM_FWD, 3, 2);
         let _ = vk_pipe_bind(pi_ln1_f[l], [g_xin1[l], p_ln1[l].w, cfg_rms], [g_ln1y[l], g_rstd1[l]]);
-        pi_wo_f[l] = vk_pipe_create(SHADER_GEMM_FWD_V4, 3, 1);
+        pi_wo_f[l] = make_gemm_pipe(SHADER_V4_TC_GEMM_FWD, SHADER_GEMM_FWD_V4);
         let _ = vk_pipe_bind(pi_wo_f[l], [g_att[l], p_wo[l].w, cfg_cc], [g_wo_y[l]]);
         pi_mhc1_f[l] = vk_pipe_create(SHADER_V4_MHC_MIX_FWD, 4, 1);
         let _ = vk_pipe_bind(pi_mhc1_f[l], [g_S[l * 2], g_wo_y[l], b_mhc1[l], cfg_bt], [g_S[l * 2 + 1]]);
@@ -496,25 +503,25 @@ fn main() {
         let _ = vk_pipe_bind(pi_rtr_f[l], [g_ln2y[l], p_wr[l].w], [g_gates[l]]);
 
         // Shared expert
-        pi_sh_gf[l] = vk_pipe_create(SHADER_GEMM_FWD_V4, 3, 1);
+        pi_sh_gf[l] = make_gemm_pipe(SHADER_V4_TC_GEMM_FWD, SHADER_GEMM_FWD_V4);
         let _ = vk_pipe_bind(pi_sh_gf[l], [g_ln2y[l], p_sh_g[l].w, cfg_cc], [g_sh_eg[l]]);
-        pi_sh_uf[l] = vk_pipe_create(SHADER_GEMM_FWD_V4, 3, 1);
+        pi_sh_uf[l] = make_gemm_pipe(SHADER_V4_TC_GEMM_FWD, SHADER_GEMM_FWD_V4);
         let _ = vk_pipe_bind(pi_sh_uf[l], [g_ln2y[l], p_sh_u[l].w, cfg_cc], [g_sh_eu[l]]);
         pi_sh_sw[l] = vk_pipe_create(SHADER_DS_SWIGLU_FWD, 2, 1);
         let _ = vk_pipe_bind(pi_sh_sw[l], [g_sh_eg[l], g_sh_eu[l]], [g_sh_eh[l]]);
-        pi_sh_df[l] = vk_pipe_create(SHADER_GEMM_FWD_V4, 3, 1);
+        pi_sh_df[l] = make_gemm_pipe(SHADER_V4_TC_GEMM_FWD, SHADER_GEMM_FWD_V4);
         let _ = vk_pipe_bind(pi_sh_df[l], [g_sh_eh[l], p_sh_d[l].w, cfg_cc], [g_sh_ey[l]]);
 
         // 4 Routed experts
         for e in 0..4 {
             let idx = l * 4 + e;
-            pi_rg_f[idx] = vk_pipe_create(SHADER_GEMM_FWD_V4, 3, 1);
+            pi_rg_f[idx] = make_gemm_pipe(SHADER_V4_TC_GEMM_FWD, SHADER_GEMM_FWD_V4);
             let _ = vk_pipe_bind(pi_rg_f[idx], [g_ln2y[l], p_rg[idx].w, cfg_cc], [g_eg[idx]]);
-            pi_ru_f[idx] = vk_pipe_create(SHADER_GEMM_FWD_V4, 3, 1);
+            pi_ru_f[idx] = make_gemm_pipe(SHADER_V4_TC_GEMM_FWD, SHADER_GEMM_FWD_V4);
             let _ = vk_pipe_bind(pi_ru_f[idx], [g_ln2y[l], p_ru[idx].w, cfg_cc], [g_eu[idx]]);
             pi_rsw_f[idx] = vk_pipe_create(SHADER_DS_SWIGLU_FWD, 2, 1);
             let _ = vk_pipe_bind(pi_rsw_f[idx], [g_eg[idx], g_eu[idx]], [g_eh[idx]]);
-            pi_rd_f[idx] = vk_pipe_create(SHADER_GEMM_FWD_V4, 3, 1);
+            pi_rd_f[idx] = make_gemm_pipe(SHADER_V4_TC_GEMM_FWD, SHADER_GEMM_FWD_V4);
             let _ = vk_pipe_bind(pi_rd_f[idx], [g_eh[idx], p_rd[idx].w, cfg_cc], [g_ey[idx]]);
         }
         let b0 = l * 4;
@@ -534,46 +541,46 @@ fn main() {
         let _ = vk_pipe_bind(pi_rtr_dx[l], [g_drlog, p_wr[l].w], [g_dx2]);
 
         // Shared expert backward (writes g_dx2 first!)
-        pi_sh_ddx[l] = vk_pipe_create(SHADER_GEMM_BWD_DX_V4, 3, 1);
+        pi_sh_ddx[l] = make_gemm_pipe(SHADER_V4_TC_GEMM_BWD_DX, SHADER_GEMM_BWD_DX_V4);
         let _ = vk_pipe_bind(pi_sh_ddx[l], [g_dx, p_sh_d[l].w, cfg_cc], [g_dh_e]);
-        pi_sh_ddw[l] = vk_pipe_create(SHADER_GEMM_BWD_DW_V4, 3, 1);
+        pi_sh_ddw[l] = make_gemm_pipe(SHADER_V4_TC_GEMM_BWD_DW, SHADER_GEMM_BWD_DW_V4);
         let _ = vk_pipe_bind(pi_sh_ddw[l], [g_sh_eh[l], g_dx, cfg_cc], [g_dw_part]);
         pi_sh_ddwr[l] = vk_pipe_create(SHADER_SPLITK_REDUCE, 2, 1);
         let _ = vk_pipe_bind(pi_sh_ddwr[l], [g_dw_part, cfg_cc], [p_sh_d[l].dw]);
         pi_sh_swb[l] = vk_pipe_create(SHADER_DS_SWIGLU_BWD, 3, 2);
         let _ = vk_pipe_bind(pi_sh_swb[l], [g_dh_e, g_sh_eg[l], g_sh_eu[l]], [g_dg_e, g_du_e]);
-        pi_sh_gdx[l] = vk_pipe_create(SHADER_GEMM_BWD_DX_V4, 3, 1);
+        pi_sh_gdx[l] = make_gemm_pipe(SHADER_V4_TC_GEMM_BWD_DX, SHADER_GEMM_BWD_DX_V4);
         let _ = vk_pipe_bind(pi_sh_gdx[l], [g_dg_e, p_sh_g[l].w, cfg_cc], [g_dx2]);
-        pi_sh_gdw[l] = vk_pipe_create(SHADER_GEMM_BWD_DW_V4, 3, 1);
+        pi_sh_gdw[l] = make_gemm_pipe(SHADER_V4_TC_GEMM_BWD_DW, SHADER_GEMM_BWD_DW_V4);
         let _ = vk_pipe_bind(pi_sh_gdw[l], [g_ln2y[l], g_dg_e, cfg_cc], [g_dw_part]);
         pi_sh_gdwr[l] = vk_pipe_create(SHADER_SPLITK_REDUCE, 2, 1);
         let _ = vk_pipe_bind(pi_sh_gdwr[l], [g_dw_part, cfg_cc], [p_sh_g[l].dw]);
-        pi_sh_udx[l] = vk_pipe_create(SHADER_GEMM_BWD_DX_V4, 3, 1);
+        pi_sh_udx[l] = make_gemm_pipe(SHADER_V4_TC_GEMM_BWD_DX, SHADER_GEMM_BWD_DX_V4);
         let _ = vk_pipe_bind(pi_sh_udx[l], [g_du_e, p_sh_u[l].w, cfg_cc], [g_dx_tmp]);
-        pi_sh_udw[l] = vk_pipe_create(SHADER_GEMM_BWD_DW_V4, 3, 1);
+        pi_sh_udw[l] = make_gemm_pipe(SHADER_V4_TC_GEMM_BWD_DW, SHADER_GEMM_BWD_DW_V4);
         let _ = vk_pipe_bind(pi_sh_udw[l], [g_ln2y[l], g_du_e, cfg_cc], [g_dw_part]);
         pi_sh_udwr[l] = vk_pipe_create(SHADER_SPLITK_REDUCE, 2, 1);
         let _ = vk_pipe_bind(pi_sh_udwr[l], [g_dw_part, cfg_cc], [p_sh_u[l].dw]);
 
         for e in 0..4 {
             let idx = l * 4 + e;
-            pi_rd_dx[idx] = vk_pipe_create(SHADER_GEMM_BWD_DX_V4, 3, 1);
+            pi_rd_dx[idx] = make_gemm_pipe(SHADER_V4_TC_GEMM_BWD_DX, SHADER_GEMM_BWD_DX_V4);
             let _ = vk_pipe_bind(pi_rd_dx[idx], [g_dy_arr[e], p_rd[idx].w, cfg_cc], [g_dh_e]);
-            pi_rd_dw[idx] = vk_pipe_create(SHADER_GEMM_BWD_DW_V4, 3, 1);
+            pi_rd_dw[idx] = make_gemm_pipe(SHADER_V4_TC_GEMM_BWD_DW, SHADER_GEMM_BWD_DW_V4);
             let _ = vk_pipe_bind(pi_rd_dw[idx], [g_eh[idx], g_dy_arr[e], cfg_cc], [g_dw_part]);
             pi_rd_dwr[idx] = vk_pipe_create(SHADER_SPLITK_REDUCE, 2, 1);
             let _ = vk_pipe_bind(pi_rd_dwr[idx], [g_dw_part, cfg_cc], [p_rd[idx].dw]);
             pi_rsw_b[idx] = vk_pipe_create(SHADER_DS_SWIGLU_BWD, 3, 2);
             let _ = vk_pipe_bind(pi_rsw_b[idx], [g_dh_e, g_eg[idx], g_eu[idx]], [g_dg_e, g_du_e]);
-            pi_rg_dx[idx] = vk_pipe_create(SHADER_GEMM_BWD_DX_V4, 3, 1);
+            pi_rg_dx[idx] = make_gemm_pipe(SHADER_V4_TC_GEMM_BWD_DX, SHADER_GEMM_BWD_DX_V4);
             let _ = vk_pipe_bind(pi_rg_dx[idx], [g_dg_e, p_rg[idx].w, cfg_cc], [g_dx_tmp]);
-            pi_rg_dw[idx] = vk_pipe_create(SHADER_GEMM_BWD_DW_V4, 3, 1);
+            pi_rg_dw[idx] = make_gemm_pipe(SHADER_V4_TC_GEMM_BWD_DW, SHADER_GEMM_BWD_DW_V4);
             let _ = vk_pipe_bind(pi_rg_dw[idx], [g_ln2y[l], g_dg_e, cfg_cc], [g_dw_part]);
             pi_rg_dwr[idx] = vk_pipe_create(SHADER_SPLITK_REDUCE, 2, 1);
             let _ = vk_pipe_bind(pi_rg_dwr[idx], [g_dw_part, cfg_cc], [p_rg[idx].dw]);
-            pi_ru_dx[idx] = vk_pipe_create(SHADER_GEMM_BWD_DX_V4, 3, 1);
+            pi_ru_dx[idx] = make_gemm_pipe(SHADER_V4_TC_GEMM_BWD_DX, SHADER_GEMM_BWD_DX_V4);
             let _ = vk_pipe_bind(pi_ru_dx[idx], [g_du_e, p_ru[idx].w, cfg_cc], [g_dx_tmp]);
-            pi_ru_dw[idx] = vk_pipe_create(SHADER_GEMM_BWD_DW_V4, 3, 1);
+            pi_ru_dw[idx] = make_gemm_pipe(SHADER_V4_TC_GEMM_BWD_DW, SHADER_GEMM_BWD_DW_V4);
             let _ = vk_pipe_bind(pi_ru_dw[idx], [g_ln2y[l], g_du_e, cfg_cc], [g_dw_part]);
             pi_ru_dwr[idx] = vk_pipe_create(SHADER_SPLITK_REDUCE, 2, 1);
             let _ = vk_pipe_bind(pi_ru_dwr[idx], [g_dw_part, cfg_cc], [p_ru[idx].dw]);
@@ -589,9 +596,9 @@ fn main() {
         // Backward Attention + mHC1 (g_dS_b -> g_dS_a + g_dx)
         pi_mhc1_b[l] = vk_pipe_create(SHADER_V4_MHC_MIX_BWD, 3, 2);
         let _ = vk_pipe_bind(pi_mhc1_b[l], [g_dS_b, b_mhc1[l], cfg_bt], [g_dS_a, g_dx]);
-        pi_wo_dx[l] = vk_pipe_create(SHADER_GEMM_BWD_DX_V4, 3, 1);
+        pi_wo_dx[l] = make_gemm_pipe(SHADER_V4_TC_GEMM_BWD_DX, SHADER_GEMM_BWD_DX_V4);
         let _ = vk_pipe_bind(pi_wo_dx[l], [g_dx, p_wo[l].w, cfg_cc], [g_datt]);
-        pi_wo_dw[l] = vk_pipe_create(SHADER_GEMM_BWD_DW_V4, 3, 1);
+        pi_wo_dw[l] = make_gemm_pipe(SHADER_V4_TC_GEMM_BWD_DW, SHADER_GEMM_BWD_DW_V4);
         let _ = vk_pipe_bind(pi_wo_dw[l], [g_att[l], g_dx, cfg_cc], [g_dw_part]);
         pi_wo_dwr[l] = vk_pipe_create(SHADER_SPLITK_REDUCE, 2, 1);
         let _ = vk_pipe_bind(pi_wo_dwr[l], [g_dw_part, cfg_cc], [p_wo[l].dw]);
@@ -887,31 +894,32 @@ fn main() {
     // -----------------------------------------------------------------------
     // Single-Token B=1 Decode: 4-Bit Weights + 4-Bit Shared Global KV + DSpark!
     // -----------------------------------------------------------------------
-    let d_Sa = vk_buf_create(4 * C * 4);
-    let d_Sb = vk_buf_create(4 * C * 4);
-    let d_x  = vk_buf_create(C * 4);
-    let d_h  = vk_buf_create(C * 4);
-    let d_qkv_enc = vk_buf_create(3 * C * 4);
-    let d_q  = vk_buf_create(C * 4);
-    let d_ckv = vk_buf_create(DC * 4);
-    let d_att = vk_buf_create(C * 4);
-    let d_y  = vk_buf_create(C * 4);
-    let d_k_swa = vk_buf_create(16 * C * 4);
-    let d_v_swa = vk_buf_create(16 * C * 4);
-    // SINGLE Shared 4-bit Global Latent KV Cache (64 tokens x 48 B/tok = 3.0 KB total!)
-    let d_kv4_q = vk_buf_create(T * 8 * 4);
-    let d_kv4_s = vk_buf_create(T * 4 * 4);
-    let d_logits = vk_buf_create_host(V_PAD * 4);
-    let d_dlogits = vk_buf_create_host(V_PAD * 4);
+    // Decode scratch buffers sized for B_spec = 2 (supports both 1-token & parallel 2-token DSpark!)
+    let d_Sa = vk_buf_create(2 * 4 * C * 4);
+    let d_Sb = vk_buf_create(2 * 4 * C * 4);
+    let d_x  = vk_buf_create(2 * C * 4);
+    let d_h  = vk_buf_create(2 * C * 4);
+    let d_qkv_enc = vk_buf_create(2 * 3 * C * 4);
+    let d_q  = vk_buf_create(2 * C * 4);
+    let d_ckv = vk_buf_create(2 * DC * 4);
+    let d_att = vk_buf_create(2 * C * 4);
+    let d_y  = vk_buf_create(2 * C * 4);
+    let d_k_swa = vk_buf_create(256 * C * 4);
+    let d_v_swa = vk_buf_create(256 * C * 4);
+    // SINGLE Shared 4-bit Global Latent KV Cache (256-slot sliding window, 48 B/tok!)
+    let d_kv4_q = vk_buf_create(256 * 8 * 4);
+    let d_kv4_s = vk_buf_create(256 * 4 * 4);
+    let d_logits = vk_buf_create_host(2 * V_PAD * 4);
+    let d_dlogits = vk_buf_create_host(2 * V_PAD * 4);
 
-    let dc_emb = vk_buf_create_host(12);
+    let dc_emb = vk_buf_create_host(28);
     let dc_bt1 = vk_buf_create_host(16); let _ = vk_upload_u32(dc_bt1, [1, 0, 0, 0]);
-    let dc_swa = vk_buf_create_host(8);
-    let dc_kvw = vk_buf_create_host(4);
-    let dc_csa = vk_buf_create_host(4);
+    let dc_swa = vk_buf_create_host(28);
+    let dc_kvw = vk_buf_create_host(8);
+    let dc_csa = vk_buf_create_host(16);
     let dc_cc0 = vk_buf_create_host(12); let _ = vk_upload_u32(dc_cc0, [C as u32, C as u32, 0]);
     let dc_cd0 = vk_buf_create_host(12); let _ = vk_upload_u32(dc_cd0, [C as u32, DC as u32, 0]);
-    // Split p_enc_qkv [128, 384] -> 3 separate [128, 128] FP32 buffers for ds_dec_gemv_fp32 (wg_x=128)
+    // Split p_enc_qkv [128, 384] -> 3 separate [128, 128] FP32 buffers for v4_dec_gemv_fp32
     var qkv_host: f32[>..] = []; qkv_host.resize(C * 3 * C, 0.0);
     let _ = vk_download_f32(p_enc_qkv.w, qkv_host);
     var wq0_h: f32[>..] = []; wq0_h.resize(C * C, 0.0);
@@ -927,8 +935,8 @@ fn main() {
     let b_wq0 = vk_buf_create(C * C * 4); let _ = vk_upload_f32(b_wq0, wq0_h);
     let b_wk0 = vk_buf_create(C * C * 4); let _ = vk_upload_f32(b_wk0, wk0_h);
     let b_wv0 = vk_buf_create(C * C * 4); let _ = vk_upload_f32(b_wv0, wv0_h);
-    let d_k0 = vk_buf_create(C * 4);
-    let d_v0 = vk_buf_create(C * 4);
+    let d_k0 = vk_buf_create(2 * C * 4);
+    let d_v0 = vk_buf_create(2 * C * 4);
 
     let pd_emb = vk_pipe_create(SHADER_V4_DEC_ENGRAM_EMB, 5, 1);
     let _ = vk_pipe_bind(pd_emb, [p_wte.w, p_wpe.w, p_engram.w, p_g_eng.w, dc_emb], [d_Sa]);
@@ -936,18 +944,18 @@ fn main() {
     let _ = vk_pipe_bind(pd_col_a, [d_Sa, dc_bt1], [d_x]);
     let pd_col_b = vk_pipe_create(SHADER_V4_MHC_COLLAPSE, 2, 1);
     let _ = vk_pipe_bind(pd_col_b, [d_Sb, dc_bt1], [d_x]);
-    let pd_enc_q = vk_pipe_create(SHADER_DS_DEC_GEMV_FP32, 4, 1);
-    let _ = vk_pipe_bind(pd_enc_q, [d_h, b_wq0, d_h, dc_cc0], [d_q]);
-    let pd_enc_k = vk_pipe_create(SHADER_DS_DEC_GEMV_FP32, 4, 1);
-    let _ = vk_pipe_bind(pd_enc_k, [d_h, b_wk0, d_h, dc_cc0], [d_k0]);
-    let pd_enc_v = vk_pipe_create(SHADER_DS_DEC_GEMV_FP32, 4, 1);
-    let _ = vk_pipe_bind(pd_enc_v, [d_h, b_wv0, d_h, dc_cc0], [d_v0]);
-    let pd_pack0 = vk_pipe_create(SHADER_DS_PACK_QKV, 3, 1);
+    let pd_enc_q = vk_pipe_create(SHADER_V4_DEC_GEMV_FP32, 3, 1);
+    let _ = vk_pipe_bind(pd_enc_q, [d_h, b_wq0, dc_cc0], [d_q]);
+    let pd_enc_k = vk_pipe_create(SHADER_V4_DEC_GEMV_FP32, 3, 1);
+    let _ = vk_pipe_bind(pd_enc_k, [d_h, b_wk0, dc_cc0], [d_k0]);
+    let pd_enc_v = vk_pipe_create(SHADER_V4_DEC_GEMV_FP32, 3, 1);
+    let _ = vk_pipe_bind(pd_enc_v, [d_h, b_wv0, dc_cc0], [d_v0]);
+    let pd_pack0 = vk_pipe_create(SHADER_V4_DEC_PACK_QKV, 3, 1);
     let _ = vk_pipe_bind(pd_pack0, [d_q, d_k0, d_v0], [d_qkv_enc]);
     let pd_swa = vk_pipe_create(SHADER_V4_DEC_SWA_ATTN, 2, 3);
     let _ = vk_pipe_bind(pd_swa, [d_qkv_enc, dc_swa], [d_k_swa, d_v_swa, d_att]);
-    let pd_dkv = vk_pipe_create(SHADER_DS_DEC_GEMV_Q4, 5, 1);
-    let _ = vk_pipe_bind(pd_dkv, [d_x, b_dkv_q4, b_dkv_sc, d_x, dc_cd0], [d_ckv]);
+    let pd_dkv = vk_pipe_create(SHADER_V4_DEC_GEMV_Q4, 4, 1);
+    let _ = vk_pipe_bind(pd_dkv, [d_x, b_dkv_q4, b_dkv_sc, dc_cd0], [d_ckv]);
     let pd_kv4w = vk_pipe_create(SHADER_V4_DEC_KV4_WRITE, 2, 2);
     let _ = vk_pipe_bind(pd_kv4w, [d_ckv, dc_kvw], [d_kv4_q, d_kv4_s]);
 
@@ -956,14 +964,14 @@ fn main() {
     var pd_mhc1: i64[3] = [0; 3]; var pd_mhc2: i64[3] = [0; 3];
     var pd_dec_q: i64[2] = [0; 2]; var pd_csa: i64[2] = [0; 2];
     for l in 0..3 {
-        pd_ln1[l] = vk_pipe_create(SHADER_DS_DEC_RMSNORM, 2, 1);
+        pd_ln1[l] = vk_pipe_create(SHADER_V4_DEC_RMSNORM, 2, 1);
         let _ = vk_pipe_bind(pd_ln1[l], [d_x, p_ln1[l].w], [d_h]);
-        pd_wo[l] = vk_pipe_create(SHADER_DS_DEC_GEMV_Q4, 5, 1);
-        let _ = vk_pipe_bind(pd_wo[l], [d_att, b_wo_q4[l], b_wo_sc[l], d_att, dc_cc0], [d_y]);
+        pd_wo[l] = vk_pipe_create(SHADER_V4_DEC_GEMV_Q4, 4, 1);
+        let _ = vk_pipe_bind(pd_wo[l], [d_att, b_wo_q4[l], b_wo_sc[l], dc_cc0], [d_y]);
         pd_mhc1[l] = vk_pipe_create(SHADER_V4_MHC_MIX_FWD, 4, 1);
         let _ = vk_pipe_bind(pd_mhc1[l], [d_Sa, d_y, b_mhc1[l], dc_bt1], [d_Sb]);
 
-        pd_ln2[l] = vk_pipe_create(SHADER_DS_DEC_RMSNORM, 2, 1);
+        pd_ln2[l] = vk_pipe_create(SHADER_V4_DEC_RMSNORM, 2, 1);
         let _ = vk_pipe_bind(pd_ln2[l], [d_x, p_ln2[l].w], [d_h]);
         pd_moe[l] = vk_pipe_create(SHADER_V4_DEC_MOE_Q4, 8, 1);
         let _ = vk_pipe_bind(pd_moe[l], [d_h, p_wr[l].w, b_wg_q4[l], b_wg_sc[l], b_wu_q4[l], b_wu_sc[l], b_wd_q4[l], b_wd_sc[l]], [d_y]);
@@ -971,17 +979,17 @@ fn main() {
         let _ = vk_pipe_bind(pd_mhc2[l], [d_Sb, d_y, b_mhc2[l], dc_bt1], [d_Sa]);
     }
     for d in 0..2 {
-        pd_dec_q[d] = vk_pipe_create(SHADER_DS_DEC_GEMV_Q4, 5, 1);
-        let _ = vk_pipe_bind(pd_dec_q[d], [d_h, b_dec_wq_q4[d], b_dec_wq_sc[d], d_h, dc_cc0], [d_q]);
+        pd_dec_q[d] = vk_pipe_create(SHADER_V4_DEC_GEMV_Q4, 4, 1);
+        let _ = vk_pipe_bind(pd_dec_q[d], [d_h, b_dec_wq_q4[d], b_dec_wq_sc[d], dc_cc0], [d_q]);
         pd_csa[d] = vk_pipe_create(SHADER_V4_DEC_CSA2_KV4_ATTN, 6, 1);
         let _ = vk_pipe_bind(pd_csa[d], [d_q, d_kv4_q, d_kv4_s, p_dec_wuk[d].w, p_dec_wuv[d].w, dc_csa], [d_att]);
     }
-    let pd_lnf = vk_pipe_create(SHADER_DS_DEC_RMSNORM, 2, 1);
+    let pd_lnf = vk_pipe_create(SHADER_V4_DEC_RMSNORM, 2, 1);
     let _ = vk_pipe_bind(pd_lnf, [d_x, p_lnf.w], [d_h]);
-    let pd_lmh = vk_pipe_create(SHADER_DS_DEC_GEMV_Q4, 5, 1);
-    let _ = vk_pipe_bind(pd_lmh, [d_h, b_lmh_q4, b_lmh_sc, d_h, dc_cc0], [d_logits]);
-    let pd_drf = vk_pipe_create(SHADER_DS_DEC_GEMV_Q4, 5, 1);
-    let _ = vk_pipe_bind(pd_drf, [d_h, b_drf_q4, b_drf_sc, d_h, dc_cc0], [d_dlogits]);
+    let pd_lmh = vk_pipe_create(SHADER_V4_DEC_GEMV_Q4, 4, 1);
+    let _ = vk_pipe_bind(pd_lmh, [d_h, b_lmh_q4, b_lmh_sc, dc_cc0], [d_logits]);
+    let pd_drf = vk_pipe_create(SHADER_V4_DEC_GEMV_Q4, 4, 1);
+    let _ = vk_pipe_bind(pd_drf, [d_h, b_drf_q4, b_drf_sc, dc_cc0], [d_dlogits]);
 
     // Record reusable 1-token V4.1-Flash INT4+4-bit-KV+DSpark decode command buffer
     if vk_cmd_begin_reusable() != 0 { print("deepseek_v4_gpu: decode cmd begin failed"); exit(4); }
@@ -1023,46 +1031,44 @@ fn main() {
 
     let prompt_bytes: u8[7] = [82, 79, 77, 69, 79, 58, 10]; // "ROMEO:\n"
     let n_gen: i64 = 160;
-    var logits_out: f32[>..] = []; logits_out.resize(V_PAD, 0.0);
-    var dlogits_out: f32[>..] = []; dlogits_out.resize(V_PAD, 0.0);
+    var logits_out: f32[>..] = []; logits_out.resize(2 * V_PAD, 0.0);
+    var dlogits_out: f32[>..] = []; dlogits_out.resize(2 * V_PAD, 0.0);
 
     var ctx: u32[>..] = [];
     for ch in prompt_bytes { ctx.push(stoi[ch]); }
-    var gen_rng: u64 = 0x123456789ABCDEF1;
 
-    // Prefill prompt into SWA + 4-bit Shared Global KV Cache
+    // Prefill prompt into SWA + 4-bit Shared Global KV Cache (1-token mode)
     for p in 0..(ctx.len - 1) {
         let prev_t: u32 = if p > 0 { ctx[p - 1] } else { 0 };
-        let _ = vk_upload_u32(dc_emb, [ctx[p], prev_t, p as u32]);
-        let _ = vk_upload_u32(dc_swa, [(p + 1) as u32, p as u32]);
-        let _ = vk_upload_u32(dc_kvw, [p as u32]);
-        let _ = vk_upload_u32(dc_csa, [(p + 1) as u32]);
+        let _ = vk_upload_u32(dc_emb, [ctx[p], prev_t, p as u32, 0, 0, 0, 1]);
+        let _ = vk_upload_u32(dc_swa, [1 as u32, (p + 1) as u32, 0, p as u32, 0, 0, 0]);
+        let _ = vk_upload_u32(dc_kvw, [p as u32, 0]);
+        let _ = vk_upload_u32(dc_csa, [(p + 1) as u32, 0, 0, 0]);
         let _ = vk_cmd_resubmit_timed();
     }
 
-    // Generate 160 tokens + track DSpark top-1 draft hit rate
+    // 1. Standard 1-Token Greedy Decode (160 tokens) — establishes exact reference sequence + baseline tok/s
     var draft_hits: i64 = 0;
     var prev_draft: u32 = 999;
     let tg0 = clock_ns();
     for step in 0..n_gen {
         let total_pos = (prompt_bytes.len - 1) + step;
         let pos_emb = if total_pos < T { total_pos } else { T - 1 };
-        let swa_len = if total_pos + 1 < 16 { total_pos + 1 } else { 16 };
-        let swa_slot = total_pos % 16;
-        let kv_len = if total_pos + 1 < T { total_pos + 1 } else { T };
-        let kv_slot = total_pos % T;
+        let swa_base = if total_pos + 1 > 16 { (total_pos + 1) - 16 } else { 0 };
+        let swa_len = (total_pos + 1) - swa_base;
+        let kv_base = if total_pos + 1 > T { (total_pos + 1) - T } else { 0 };
+        let kv_len = (total_pos + 1) - kv_base;
         let last_tok = ctx[ctx.len - 1];
         let prev_tok = ctx[ctx.len - 2];
 
-        let _ = vk_upload_u32(dc_emb, [last_tok, prev_tok, pos_emb as u32]);
-        let _ = vk_upload_u32(dc_swa, [swa_len as u32, swa_slot as u32]);
-        let _ = vk_upload_u32(dc_kvw, [kv_slot as u32]);
-        let _ = vk_upload_u32(dc_csa, [kv_len as u32]);
+        let _ = vk_upload_u32(dc_emb, [last_tok, prev_tok, pos_emb as u32, 0, 0, 0, 1]);
+        let _ = vk_upload_u32(dc_swa, [1 as u32, swa_len as u32, swa_base as u32, total_pos as u32, 0, 0, 0]);
+        let _ = vk_upload_u32(dc_kvw, [total_pos as u32, 0]);
+        let _ = vk_upload_u32(dc_csa, [kv_len as u32, kv_base as u32, 0, 0]);
         let _ = vk_cmd_resubmit_timed();
         let _ = vk_download_f32(d_logits, logits_out);
         let _ = vk_download_f32(d_dlogits, dlogits_out);
 
-        // Temperature sampling (T=0.8) from main head + greedy check against DSpark draft
         var mx: f32 = logits_out[0];
         var best_main: u32 = 0;
         for v in 1..V {
@@ -1076,34 +1082,151 @@ fn main() {
             if dlogits_out[v] > dmx { dmx = dlogits_out[v]; best_draft = v as u32; }
         }
         prev_draft = best_draft;
-
-        var probs: f64[>..] = []; probs.resize(V, 0.0);
-        var psum: f64 = 0.0;
-        for v in 0..V {
-            let pr = exp(((logits_out[v] - mx) / 0.8) as f64);
-            probs[v] = pr;
-            psum += pr;
-        }
-        gen_rng ^= gen_rng << 13; gen_rng ^= gen_rng >> 7; gen_rng ^= gen_rng << 17;
-        let r_pick = ((gen_rng & 0xffffff) * 5.9604645e-8) * psum;
-        var cdf: f64 = 0.0;
-        var next_tok: u32 = 0;
-        for v in 0..V {
-            cdf += probs[v];
-            if cdf >= r_pick { next_tok = v as u32; break; }
-        }
-        ctx.push(next_tok);
+        ctx.push(best_main);
     }
     let gen_ms = (clock_ns() - tg0) / 1000000.0;
     let gen_tok_s = n_gen / (gen_ms / 1000.0);
     let draft_acc = (100.0 * draft_hits) / (n_gen - 1);
 
+    // 2. True Parallel 2-Token DSpark Speculative Verification (100% lossless exact greedy match!)
+    //    Re-prefill prompt using the still-active 1-token command buffer (tokens 0..6 -> gets first (tok, draft))
+    var spec_ctx: u32[>..] = [];
+    for ch in prompt_bytes { spec_ctx.push(stoi[ch]); }
+    for p in 0..(prompt_bytes.len - 1) {
+        let prev_t: u32 = if p > 0 { spec_ctx[p - 1] } else { 0 };
+        let _ = vk_upload_u32(dc_emb, [spec_ctx[p], prev_t, p as u32, 0, 0, 0, 1]);
+        let _ = vk_upload_u32(dc_swa, [1 as u32, (p + 1) as u32, 0, p as u32, 0, 0, 0]);
+        let _ = vk_upload_u32(dc_kvw, [p as u32, 0]);
+        let _ = vk_upload_u32(dc_csa, [(p + 1) as u32, 0, 0, 0]);
+        let _ = vk_cmd_resubmit_timed();
+    }
+    // Step 0 (1-token) to bootstrap first (tok_1, draft_2) pair — timed as part of 160-tok speculative total!
+    let t_s0_start = clock_ns();
+    let p0 = prompt_bytes.len - 1;
+    let _ = vk_upload_u32(dc_emb, [spec_ctx[p0], spec_ctx[p0 - 1], p0 as u32, 0, 0, 0, 1]);
+    let _ = vk_upload_u32(dc_swa, [1 as u32, (p0 + 1) as u32, 0, p0 as u32, 0, 0, 0]);
+    let _ = vk_upload_u32(dc_kvw, [p0 as u32, 0]);
+    let _ = vk_upload_u32(dc_csa, [(p0 + 1) as u32, 0, 0, 0]);
+    let _ = vk_cmd_resubmit_timed();
+    let _ = vk_download_f32(d_logits, logits_out);
+    let _ = vk_download_f32(d_dlogits, dlogits_out);
+
+    var cur_t1: u32 = 0; var mx0: f32 = logits_out[0];
+    for v in 1..V { if logits_out[v] > mx0 { mx0 = logits_out[v]; cur_t1 = v as u32; } }
+    var cur_d2: u32 = 0; var dmx0: f32 = dlogits_out[0];
+    for v in 1..V { if dlogits_out[v] > dmx0 { dmx0 = dlogits_out[v]; cur_d2 = v as u32; } }
+    spec_ctx.push(cur_t1);
+    let step0_ns = clock_ns() - t_s0_start;
+
+    // Record reusable B_spec = 2 parallel verification command buffer (same pipelines, gy = 2!)
+    let _ = vk_upload_u32(dc_bt1, [2, 0, 0, 0]);
+    if vk_cmd_begin_reusable() != 0 { print("deepseek_v4_gpu: spec2 cmd begin failed"); exit(5); }
+    let _ = vk_cmd_dispatch(pd_emb, 1, 2, 1); vk_cmd_barrier();
+    for l in 0..3 {
+        let _ = vk_cmd_dispatch(pd_col_a, 2, 1, 1); vk_cmd_barrier();
+        let _ = vk_cmd_dispatch(pd_ln1[l], 1, 2, 1); vk_cmd_barrier();
+        if l == 0 {
+            let _ = vk_cmd_dispatch(pd_enc_q, 1, 2, 1);
+            let _ = vk_cmd_dispatch(pd_enc_k, 1, 2, 1);
+            let _ = vk_cmd_dispatch(pd_enc_v, 1, 2, 1); vk_cmd_barrier();
+            let _ = vk_cmd_dispatch(pd_pack0, 1, 2, 1); vk_cmd_barrier();
+            let _ = vk_cmd_dispatch(pd_swa, 1, 1, 1); vk_cmd_barrier();
+        } else {
+            let d = l - 1;
+            let _ = vk_cmd_dispatch(pd_dec_q[d], 1, 2, 1); vk_cmd_barrier();
+            let _ = vk_cmd_dispatch(pd_csa[d], 1, 2, 1); vk_cmd_barrier();
+        }
+        let _ = vk_cmd_dispatch(pd_wo[l], 1, 2, 1); vk_cmd_barrier();
+        let _ = vk_cmd_dispatch(pd_mhc1[l], 2, 1, 1); vk_cmd_barrier();
+
+        let _ = vk_cmd_dispatch(pd_col_b, 2, 1, 1); vk_cmd_barrier();
+        let _ = vk_cmd_dispatch(pd_ln2[l], 1, 2, 1); vk_cmd_barrier();
+        let _ = vk_cmd_dispatch(pd_moe[l], 1, 2, 1); vk_cmd_barrier();
+        let _ = vk_cmd_dispatch(pd_mhc2[l], 2, 1, 1); vk_cmd_barrier();
+
+        if l == 0 {
+            let _ = vk_cmd_dispatch(pd_col_a, 2, 1, 1); vk_cmd_barrier();
+            let _ = vk_cmd_dispatch(pd_dkv, 1, 2, 1); vk_cmd_barrier();
+            let _ = vk_cmd_dispatch(pd_kv4w, 1, 2, 1); vk_cmd_barrier();
+        }
+    }
+    let _ = vk_cmd_dispatch(pd_col_a, 2, 1, 1); vk_cmd_barrier();
+    let _ = vk_cmd_dispatch(pd_lnf, 1, 2, 1); vk_cmd_barrier();
+    let _ = vk_cmd_dispatch(pd_lmh, 1, 2, 1);
+    let _ = vk_cmd_dispatch(pd_drf, 1, 2, 1);
+    if vk_cmd_end() != 0 { print("deepseek_v4_gpu: spec2 cmd end failed"); exit(5); }
+
+    var spec_emitted: i64 = 1;
+    var spec_submits: i64 = 1;
+    var spec_accepts: i64 = 0;
+    let ts0 = clock_ns();
+    while spec_emitted < n_gen {
+        let pos0 = (prompt_bytes.len - 1) + spec_emitted;
+        let pos1 = pos0 + 1;
+        let pe0 = if pos0 < T { pos0 } else { T - 1 };
+        let pe1 = if pos1 < T { pos1 } else { T - 1 };
+        let sb0 = if pos0 + 1 > 16 { (pos0 + 1) - 16 } else { 0 };
+        let sw0 = (pos0 + 1) - sb0;
+        let sb1 = if pos1 + 1 > 16 { (pos1 + 1) - 16 } else { 0 };
+        let sw1 = (pos1 + 1) - sb1;
+        let kb0 = if pos0 + 1 > T { (pos0 + 1) - T } else { 0 };
+        let kl0 = (pos0 + 1) - kb0;
+        let kb1 = if pos1 + 1 > T { (pos1 + 1) - T } else { 0 };
+        let kl1 = (pos1 + 1) - kb1;
+
+        let t0 = spec_ctx[spec_ctx.len - 1];
+        let p_t0 = spec_ctx[spec_ctx.len - 2];
+
+        let _ = vk_upload_u32(dc_emb, [t0, p_t0, pe0 as u32, cur_d2, t0, pe1 as u32, 2]);
+        let _ = vk_upload_u32(dc_swa, [2 as u32, sw0 as u32, sb0 as u32, pos0 as u32, sw1 as u32, sb1 as u32, pos1 as u32]);
+        let _ = vk_upload_u32(dc_kvw, [pos0 as u32, pos1 as u32]);
+        let _ = vk_upload_u32(dc_csa, [kl0 as u32, kb0 as u32, kl1 as u32, kb1 as u32]);
+        let _ = vk_cmd_resubmit_timed();
+        spec_submits += 1;
+
+        let _ = vk_download_f32(d_logits, logits_out);
+        let _ = vk_download_f32(d_dlogits, dlogits_out);
+
+        var v0_best: u32 = 0; var m0: f32 = logits_out[0];
+        for v in 1..V { if logits_out[v] > m0 { m0 = logits_out[v]; v0_best = v as u32; } }
+
+        if v0_best == cur_d2 {
+            // ACCEPT BOTH TOKENS (cur_d2 + bonus v1_best from slot 1)!
+            spec_accepts += 1;
+            spec_ctx.push(cur_d2);
+            spec_emitted += 1;
+            if spec_emitted < n_gen {
+                var v1_best: u32 = 0; var m1: f32 = logits_out[V_PAD];
+                for v in 1..V { if logits_out[V_PAD + v] > m1 { m1 = logits_out[V_PAD + v]; v1_best = v as u32; } }
+                var d1_best: u32 = 0; var dm1: f32 = dlogits_out[V_PAD];
+                for v in 1..V { if dlogits_out[V_PAD + v] > dm1 { dm1 = dlogits_out[V_PAD + v]; d1_best = v as u32; } }
+                spec_ctx.push(v1_best);
+                spec_emitted += 1;
+                cur_d2 = d1_best;
+            }
+        } else {
+            // REJECT draft: emit verified v0_best (+1 token, 100% lossless!)
+            var d0_best: u32 = 0; var dm0: f32 = dlogits_out[0];
+            for v in 1..V { if dlogits_out[v] > dm0 { dm0 = dlogits_out[v]; d0_best = v as u32; } }
+            spec_ctx.push(v0_best);
+            spec_emitted += 1;
+            cur_d2 = d0_best;
+        }
+    }
+    let spec_ms = (step0_ns + (clock_ns() - ts0)) / 1000000.0;
+    let spec_tok_s = n_gen / (spec_ms / 1000.0);
+    let spec_accept_pct = (100.0 * spec_accepts) / (spec_submits - 1);
+    var exact_matches: i64 = 0;
+    for i in 0..n_gen {
+        if ctx[prompt_bytes.len + i] == spec_ctx[prompt_bytes.len + i] { exact_matches += 1; }
+    }
+
     var sample: u8[>..] = [];
-    for tok in ctx { sample.push(itos[tok]); }
+    for tok in spec_ctx { sample.push(itos[tok]); }
 
     var msg: u8[>..] = [];
     format(msg, "Goose-Torch GPU Mini-DeepSeek-V4.1-Flash ok | params=", total_params);
-    format(msg, " (1 Enc SWA + 2 Dec CSA2 4-bit Global KV + 4-stream mHC + Engram + Shared/Top-2 MoE + DSpark) | ");
+    format(msg, " (1 Enc SWA + 2 Dec CSA2 4-bit Global KV + 4-stream mHC + Engram + Shared/Top-2 MoE + DSpark + TC) | ");
     format(msg, "train ", n_steps, " steps (", n_steps * BT, " tok): GPU=");
     format_flt(msg, gpu_ns / 1000000.0, 1);
     format(msg, " ms (wall=");
@@ -1119,13 +1242,21 @@ fn main() {
     print(msg);
 
     var imsg: u8[>..] = [];
-    format(imsg, "  B=1 4-Bit Weights + 4-Bit Shared Global KV Decode (", n_gen, " tok): ");
+    format(imsg, "  B=1 4-Bit Decode (", n_gen, " tok): 1-tok=");
     format_flt(imsg, gen_ms, 2);
     format(imsg, " ms (");
     format_flt(imsg, gen_tok_s, 0);
-    format(imsg, " tok/s) | DSpark t+2 top-1 draft hit=");
-    format_flt(imsg, draft_acc, 1);
-    format(imsg, "%");
+    format(imsg, " tok/s) | DSpark 2-tok Parallel Speculative=");
+    format_flt(imsg, spec_ms, 2);
+    format(imsg, " ms (");
+    format_flt(imsg, spec_tok_s, 0);
+    format(imsg, " tok/s, ");
+    format_flt(imsg, gen_ms / spec_ms, 2);
+    format(imsg, "x speedup, accept=");
+    format_flt(imsg, spec_accept_pct, 1);
+    format(imsg, "%, submits=");
+    format(imsg, spec_submits, ", exact=");
+    format(imsg, exact_matches, "/", n_gen, ")");
     print(imsg);
 
     print("--- Mini-DeepSeek-V4.1-Flash sample ---");

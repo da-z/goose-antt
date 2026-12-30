@@ -514,109 +514,124 @@ fn v4_draft_ce(
 
 // Single-token Engram + Embedding -> initializes 4 mHC streams S[4, 128].
 // cfg = [cur_tok, prev_tok, pos_emb]. Dispatch: (1, 1, 1); wg_x = 128.
+// Batched (B_spec = 1 or 2 via gpu_wg_y()) Engram + Token + Pos Embedding for decode/speculative verification.
+// Output layout matches v4_mhc_collapse / v4_mhc_mix_fwd: [4, B_spec, 128].
+// cfg = [cur0, prev0, pos0, cur1, prev1, pos1, n_tok]. Dispatch: (1, B_spec, 1); wg_x = 128.
 fn v4_dec_engram_emb(
     wte: const f32[:],
     wpe: const f32[:],
     engram: const f32[:],
     g_eng: const f32[:],
     cfg: const u32[:],
-    S_out: distinct f32[:], // [4 * 128]
+    S_out: distinct f32[:], // [4 * B_spec * 128]
 ) {
     gpu_workgroup(128, 1, 1);
     let c: u32 = gpu_lx();
-    let cur: u32 = cfg[0];
-    let prev: u32 = cfg[1];
-    let pos: u32 = cfg[2];
+    let b: u32 = gpu_wg_y();
+    let cur: u32 = cfg[b * 3 + 0];
+    let prev: u32 = cfg[b * 3 + 1];
+    let pos: u32 = cfg[b * 3 + 2];
+    let stride: u32 = cfg[6] * 128;
     let h: u32 = (prev * 65 + cur) & 511;
     let base: f32 = wte[cur * 128 + c] + wpe[pos * 128 + c];
     let gv: f32 = 1.0 / (1.0 + exp(-g_eng[c]));
     let v: f32 = v4_engram_gate(base, engram[h * 128 + c], gv);
-    S_out[0 * 128 + c] = v;
-    S_out[1 * 128 + c] = v;
-    S_out[2 * 128 + c] = v;
-    S_out[3 * 128 + c] = v;
+    let off: u32 = b * 128 + c;
+    S_out[0 * stride + off] = v;
+    S_out[1 * stride + off] = v;
+    S_out[2 * stride + off] = v;
+    S_out[3 * stride + off] = v;
 }
 
-// Single-token SWA (W=16) with ring KV cache K_cache[16, 128], V_cache[16, 128].
-// cfg = [cur_win_len, write_slot]. Dispatch: (1, 1, 1); wg_x = 128 (4 warps = 4 heads).
+// Batched (B_spec = 1 or 2) SWA (W=16) with 256-slot sliding-window KV cache K_cache[256, 128], V_cache[256, 128].
+// Processes tokens 0..n_tok sequentially inside 1 WG so token 1 sees token 0's KV with zero race
+// and rejected speculative writes at pos+1 never clobber active history slots!
+// cfg = [n_tok, win0, base0, slot0, win1, base1, slot1]. Dispatch: (1, 1, 1); wg_x = 128.
 fn v4_dec_swa_attn(
-    QKV: const f32[:],        // [384]
-    cfg: const u32[:],        // [cur_win_len (1..16), write_slot (0..15)]
-    K_cache: distinct f32[:], // [16 * 128]
-    V_cache: distinct f32[:], // [16 * 128]
-    Out: distinct f32[:],     // [128]
+    QKV: const f32[:],        // [B_spec * 384]
+    cfg: const u32[:],        // [n_tok, win0, base0, slot0, win1, base1, slot1]
+    K_cache: distinct f32[:], // [256 * 128]
+    V_cache: distinct f32[:], // [256 * 128]
+    Out: distinct f32[:],     // [B_spec * 128]
 ) {
     gpu_workgroup(128, 1, 1);
     var sQ: f32[128] = [0.0; 128];
     var sSc: f32[64] = [0.0; 64]; // 4 heads x 16 window
 
     let lx: u32 = gpu_lx();
-    let win_len: u32 = cfg[0];
-    let slot: u32 = cfg[1];
+    let n_tok: u32 = cfg[0];
 
-    sQ[lx] = QKV[lx];
-    K_cache[slot * 128 + lx] = QKV[128 + lx];
-    V_cache[slot * 128 + lx] = QKV[256 + lx];
-    gpu_mem_barrier();
+    for bi in 0..n_tok {
+        let win_len: u32 = cfg[1 + bi * 3];
+        let base_w: u32 = cfg[2 + bi * 3];
+        let slot: u32 = cfg[3 + bi * 3];
+        let qkv_off: u32 = bi * 384;
 
-    // First 64 threads compute 4 heads x 16 window scores
-    if lx < 64 {
-        let h: u32 = lx >> 4;   // 0..3
-        let w: u32 = lx & 15;   // 0..15
-        if w < win_len {
-            let h_off: u32 = h * 32;
-            var dot: f32 = 0.0;
-            for d in 0..32 {
-                dot = dot + sQ[h_off + (d as u32)] * K_cache[w * 128 + h_off + (d as u32)];
+        sQ[lx] = QKV[qkv_off + lx];
+        K_cache[slot * 128 + lx] = QKV[qkv_off + 128 + lx];
+        V_cache[slot * 128 + lx] = QKV[qkv_off + 256 + lx];
+        gpu_mem_barrier();
+
+        if lx < 64 {
+            let h: u32 = lx >> 4;
+            let w: u32 = lx & 15;
+            if w < win_len {
+                let kw: u32 = base_w + w;
+                let h_off: u32 = h * 32;
+                var dot: f32 = 0.0;
+                for d in 0..32 {
+                    dot = dot + sQ[h_off + (d as u32)] * K_cache[kw * 128 + h_off + (d as u32)];
+                }
+                sSc[lx] = dot * 0.176776695;
+            } else {
+                sSc[lx] = -1.0e9;
             }
-            sSc[lx] = dot * 0.176776695;
-        } else {
-            sSc[lx] = -1.0e9;
         }
-    }
-    gpu_barrier();
+        gpu_barrier();
 
-    // Threads 0..3 normalize softmax per head
-    if lx < 4 {
-        let hb: u32 = lx * 16;
-        var mx: f32 = sSc[hb];
-        for w in 1..win_len {
-            let v: f32 = sSc[hb + w];
-            if v > mx { mx = v; }
+        if lx < 4 {
+            let hb: u32 = lx * 16;
+            var mx: f32 = sSc[hb];
+            for w in 1..win_len {
+                let v: f32 = sSc[hb + w];
+                if v > mx { mx = v; }
+            }
+            var sum: f32 = 0.0;
+            for w in 0..win_len {
+                let e: f32 = exp(sSc[hb + w] - mx);
+                sSc[hb + w] = e;
+                sum = sum + e;
+            }
+            let inv: f32 = 1.0 / sum;
+            for w in 0..win_len { sSc[hb + w] = sSc[hb + w] * inv; }
         }
-        var sum: f32 = 0.0;
+        gpu_barrier();
+
+        let h_out: u32 = lx >> 5;
+        let hb_out: u32 = h_out * 16;
+        var acc: f32 = 0.0;
         for w in 0..win_len {
-            let e: f32 = exp(sSc[hb + w] - mx);
-            sSc[hb + w] = e;
-            sum = sum + e;
+            let kw: u32 = base_w + w;
+            acc = acc + sSc[hb_out + w] * V_cache[kw * 128 + lx];
         }
-        let inv: f32 = 1.0 / sum;
-        for w in 0..win_len { sSc[hb + w] = sSc[hb + w] * inv; }
+        Out[bi * 128 + lx] = acc;
+        gpu_barrier();
     }
-    gpu_barrier();
-
-    let h_out: u32 = lx >> 5;
-    let hb_out: u32 = h_out * 16;
-    var acc: f32 = 0.0;
-    for w in 0..win_len {
-        acc = acc + sSc[hb_out + w] * V_cache[w * 128 + lx];
-    }
-    Out[lx] = acc;
 }
 
-// Quantize new Global Latent KV vector C_new[64] into 4-bit (8 u32 words + 4 per-16-channel FP32 scales)
-// stored at slot in the SINGLE SHARED Global KV cache (shared across all decoder layers!).
-// cfg = [write_slot]. Dispatch: (1, 1, 1); wg_x = 4 (1 thread per 16-channel group!).
+// Batched (B_spec = 1 or 2) 4-bit Global Latent KV write into 256-slot cache.
+// cfg = [slot0, slot1]. Dispatch: (1, B_spec, 1); wg_x = 4.
 fn v4_dec_kv4_write(
-    C_new: const f32[:],       // [64]
-    cfg: const u32[:],         // [write_slot]
-    KV_q4: distinct u32[:],    // [64 * 8]  (8 u32 = 64 nibbles per token!)
-    KV_sc: distinct f32[:],    // [64 * 4]  (4 scales = 1 per 16 channels!)
+    C_new: const f32[:],       // [B_spec * 64]
+    cfg: const u32[:],         // [slot0, slot1]
+    KV_q4: distinct u32[:],    // [256 * 8]
+    KV_sc: distinct f32[:],    // [256 * 4]
 ) {
     gpu_workgroup(4, 1, 1);
-    let g: u32 = gpu_lx(); // 0..3 (16 channels each)
-    let slot: u32 = cfg[0];
-    let c0: u32 = g * 16;
+    let g: u32 = gpu_lx();
+    let b: u32 = gpu_wg_y();
+    let slot: u32 = cfg[b];
+    let c0: u32 = b * 64 + g * 16;
 
     var amax: f32 = 0.0;
     for j in 0..16 {
@@ -643,17 +658,16 @@ fn v4_dec_kv4_write(
     }
 }
 
-// Single-token CSA2 Absorbed Decoder Attention reading the 4-bit Quantized Shared Global Latent KV Cache!
-// Dequantizes 4-bit latent vectors on the fly using AnTT-verified v4_kv4_dequant.
-// cfg = [cur_len]. Dispatch: (1, 1, 1); wg_x = 128.
+// Batched (B_spec = 1 or 2) CSA2 Absorbed Decoder Attention reading the 4-bit Shared Global Latent KV Cache!
+// cfg = [cur_len0, base_t0, cur_len1, base_t1]. Dispatch: (1, B_spec, 1); wg_x = 128.
 fn v4_dec_csa2_kv4_attn(
-    Q: const f32[:],          // [128]
-    KV_q4: const u32[:],      // [64 * 8]
-    KV_sc: const f32[:],      // [64 * 4]
+    Q: const f32[:],          // [B_spec * 128]
+    KV_q4: const u32[:],      // [256 * 8]
+    KV_sc: const f32[:],      // [256 * 4]
     W_uk: const f32[:],       // [64 * 128]
     W_uv: const f32[:],       // [64 * 128]
-    cfg: const u32[:],        // [cur_len]
-    Out: distinct f32[:],     // [128]
+    cfg: const u32[:],        // [cur_len0, base_t0, cur_len1, base_t1]
+    Out: distinct f32[:],     // [B_spec * 128]
 ) {
     gpu_workgroup(128, 1, 1);
     var sQ: f32[128] = [0.0; 128];
@@ -662,8 +676,10 @@ fn v4_dec_csa2_kv4_attn(
     var sOc: f32[256] = [0.0; 256];
 
     let lx: u32 = gpu_lx();
-    let cur_len: u32 = cfg[0];
-    sQ[lx] = Q[lx];
+    let b: u32 = gpu_wg_y();
+    let cur_len: u32 = cfg[b * 2 + 0];
+    let base_t: u32 = cfg[b * 2 + 1];
+    sQ[lx] = Q[b * 128 + lx];
     gpu_barrier();
 
     // Absorb Q_h @ W_uk_h^T -> sQabs[4, 64]
@@ -686,14 +702,15 @@ fn v4_dec_csa2_kv4_attn(
         let h: u32 = idx >> 6;
         let t: u32 = idx & 63;
         if t < cur_len {
+            let kt: u32 = base_t + t;
             let qa_off: u32 = h * 64;
             var sc_tot: f32 = 0.0;
             for g in 0..4 {
                 let gu: u32 = g as u32;
-                let scale: f32 = KV_sc[t * 4 + gu];
+                let scale: f32 = KV_sc[kt * 4 + gu];
                 for widx in 0..2 {
                     let wu: u32 = widx as u32;
-                    let pk: u32 = KV_q4[t * 8 + gu * 2 + wu];
+                    let pk: u32 = KV_q4[kt * 8 + gu * 2 + wu];
                     let d0: u32 = qa_off + gu * 16 + wu * 8;
                     for nib in 0..8 {
                         let q_c: f32 = (((pk >> ((nib * 4) as u32)) & 15) as i32) - 8;
@@ -737,9 +754,10 @@ fn v4_dec_csa2_kv4_attn(
         let nib_sh: u32 = (d & 7) * 4;
         var acc: f32 = 0.0;
         for t in 0..cur_len {
-            let pk: u32 = KV_q4[t * 8 + g * 2 + widx];
+            let kt: u32 = base_t + t;
+            let pk: u32 = KV_q4[kt * 8 + g * 2 + widx];
             let q_c: f32 = (((pk >> nib_sh) & 15) as i32) - 8;
-            let val_d: f32 = v4_kv4_dequant(q_c, KV_sc[t * 4 + g]);
+            let val_d: f32 = v4_kv4_dequant(q_c, KV_sc[kt * 4 + g]);
             acc = acc + sScore[hb + t] * val_d;
         }
         sOc[idx] = acc;
@@ -752,14 +770,14 @@ fn v4_dec_csa2_kv4_attn(
     for d in 0..64 {
         out_v = out_v + sOc[oc_off + (d as u32)] * W_uv[(d as u32) * 128 + lx];
     }
-    Out[lx] = out_v;
+    Out[b * 128 + lx] = out_v;
 }
 
-// Single-token Shared + Top-2 Routed MoE SwiGLU Forward (INT4 packed weights, 1 fused shader!).
-// Always runs Shared Expert (slot 0 of W*_q4: index 4) + Top-2 Routed Experts (indices 0..3) via v4_softplus_rat!
-// Dispatch: (1, 1, 1); wg_x = 128.
+// Batched (B_spec = 1 or 2 via gpu_wg_y()) Shared + Top-2 Routed MoE SwiGLU Forward (INT4 packed weights, 1 fused shader!).
+// Always runs Shared Expert (slot 4) + Top-2 Routed Experts (indices 0..3) via v4_softplus_rat!
+// Dispatch: (1, B_spec, 1); wg_x = 128.
 fn v4_dec_moe_q4(
-    H2: const f32[:],       // [128]
+    H2: const f32[:],       // [B_spec * 128]
     Wr: const f32[:],       // [128 * 4]
     Wg_q4: const u32[:],    // [5 * 128 * 16] (0..3=routed, 4=shared)
     Wg_sc: const f32[:],    // [5 * 128 * 4]
@@ -767,7 +785,7 @@ fn v4_dec_moe_q4(
     Wu_sc: const f32[:],    // [5 * 128 * 4]
     Wd_q4: const u32[:],    // [5 * 128 * 16]
     Wd_sc: const f32[:],    // [5 * 128 * 4]
-    Y_out: distinct f32[:], // [128] (passed to v4_mhc_mix_fwd!)
+    Y_out: distinct f32[:], // [B_spec * 128] (passed to v4_mhc_mix_fwd!)
 ) {
     gpu_workgroup(128, 1, 1);
     var sX: f32[128] = [0.0; 128];
@@ -777,7 +795,8 @@ fn v4_dec_moe_q4(
     var sGateW: f32[3] = [0.0; 3];
 
     let lx: u32 = gpu_lx();
-    let xv: f32 = H2[lx];
+    let b: u32 = gpu_wg_y();
+    let xv: f32 = H2[b * 128 + lx];
     sX[lx] = xv;
     for e in 0..4 {
         let eu: u32 = e as u32;
@@ -884,5 +903,116 @@ fn v4_dec_moe_q4(
         y_tot = y_tot + gw * yv;
         gpu_barrier();
     }
-    Y_out[lx] = y_tot;
+    Y_out[b * 128 + lx] = y_tot;
+}
+
+// Batched (B_spec = 1 or 2 via gpu_wg_y()) RMSNorm for decode/speculative verification.
+// Dispatch: (1, B_spec, 1); wg_x = 128.
+fn v4_dec_rmsnorm(
+    X: const f32[:],
+    G: const f32[:],
+    Y: distinct f32[:],
+) {
+    gpu_workgroup(128, 1, 1);
+    var sRed: f32[128] = [0.0; 128];
+    let lx: u32 = gpu_lx();
+    let b: u32 = gpu_wg_y();
+    let v: f32 = X[b * 128 + lx];
+    sRed[lx] = v * v;
+    gpu_barrier();
+    var st: u32 = 64;
+    while st > 0 {
+        if lx < st { sRed[lx] = sRed[lx] + sRed[lx + st]; }
+        gpu_barrier();
+        st = st >> 1;
+    }
+    let rstd: f32 = 1.0 / sqrt(sRed[0] * (1.0 / 128.0) + 1.0e-5);
+    Y[b * 128 + lx] = v * rstd * G[lx];
+}
+
+// Batched (B_spec = 1 or 2) FP32 GEMV for Encoder Q/K/V projections (K=128, N=128).
+// Dispatch: (1, B_spec, 1); wg_x = 128.
+fn v4_dec_gemv_fp32(
+    X: const f32[:],
+    W: const f32[:],
+    cfg: const u32[:], // [K, N, add_res]
+    Y: distinct f32[:],
+) {
+    gpu_workgroup(128, 1, 1);
+    var sX: f32[128] = [0.0; 128];
+    let lx: u32 = gpu_lx();
+    let b: u32 = gpu_wg_y();
+    let K: u32 = cfg[0];
+    let N: u32 = cfg[1];
+    if lx < K { sX[lx] = X[b * K + lx]; }
+    gpu_barrier();
+    if lx < N {
+        var acc: f32 = 0.0;
+        for k in 0..K {
+            acc = acc + sX[k] * W[k * N + lx];
+        }
+        Y[b * N + lx] = acc;
+    }
+}
+
+// Batched (B_spec = 1 or 2) Group-32 INT4 GEMV (K=128, N in {64, 128}).
+// Dispatch: (1, B_spec, 1); wg_x = 128.
+fn v4_dec_gemv_q4(
+    X: const f32[:],
+    W_q4: const u32[:],
+    W_sc: const f32[:],
+    cfg: const u32[:], // [K, N, add_res]
+    Y: distinct f32[:],
+) {
+    gpu_workgroup(128, 1, 1);
+    var sX: f32[128] = [0.0; 128];
+    let lx: u32 = gpu_lx();
+    let b: u32 = gpu_wg_y();
+    let K: u32 = cfg[0];
+    let N: u32 = cfg[1];
+    if lx < K { sX[lx] = X[b * K + lx]; }
+    gpu_barrier();
+    if lx < N {
+        let n_grps: u32 = K >> 5;
+        let q_words: u32 = K >> 3;
+        let q_row: u32 = lx * q_words;
+        let s_row: u32 = lx * n_grps;
+        var acc: f32 = 0.0;
+        for g in 0..n_grps {
+            let sc: f32 = W_sc[s_row + g];
+            let k0: u32 = g * 32;
+            var dot: f32 = 0.0;
+            for widx in 0..4 {
+                let wu: u32 = widx as u32;
+                let pk: u32 = W_q4[q_row + g * 4 + wu];
+                let kw: u32 = k0 + wu * 8;
+                dot = dot + (((pk & 15) as i32) - 8) * sX[kw + 0]
+                          + ((((pk >> 4) & 15) as i32) - 8) * sX[kw + 1]
+                          + ((((pk >> 8) & 15) as i32) - 8) * sX[kw + 2]
+                          + ((((pk >> 12) & 15) as i32) - 8) * sX[kw + 3]
+                          + ((((pk >> 16) & 15) as i32) - 8) * sX[kw + 4]
+                          + ((((pk >> 20) & 15) as i32) - 8) * sX[kw + 5]
+                          + ((((pk >> 24) & 15) as i32) - 8) * sX[kw + 6]
+                          + ((((pk >> 28) & 15) as i32) - 8) * sX[kw + 7];
+            }
+            acc = acc + dot * sc;
+        }
+        Y[b * N + lx] = acc;
+    }
+}
+
+// Batched (B_spec = 1 or 2) Pack Q, K, V [B_spec, 128] -> QKV [B_spec, 384].
+// Dispatch: (1, B_spec, 1); wg_x = 128.
+fn v4_dec_pack_qkv(
+    Q: const f32[:],
+    K: const f32[:],
+    V: const f32[:],
+    QKV: distinct f32[:],
+) {
+    gpu_workgroup(128, 1, 1);
+    let lx: u32 = gpu_lx();
+    let b: u32 = gpu_wg_y();
+    QKV[b * 384 + lx] = Q[b * 128 + lx];
+    QKV[b * 384 + 128 + lx] = K[b * 128 + lx];
+    QKV[b * 384 + 256 + lx] = V[b * 128 + lx];
 }

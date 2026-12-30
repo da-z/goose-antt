@@ -1055,17 +1055,20 @@ float v4_dspark_accept(float p_target, float p_draft) {
 
 void main() {
     uint c = gl_LocalInvocationID.x;
-    uint cur = cfg[0u];
-    uint prev = cfg[1u];
-    uint pos = cfg[2u];
+    uint b = gl_WorkGroupID.y;
+    uint cur = cfg[((b * 3u) + 0u)];
+    uint prev = cfg[((b * 3u) + 1u)];
+    uint pos = cfg[((b * 3u) + 2u)];
+    uint stride = (cfg[6u] * 128u);
     uint h = (((prev * 65u) + cur) & 511u);
     float base = (wte[((cur * 128u) + c)] + wpe[((pos * 128u) + c)]);
     float gv = (1.0 / (1.0 + exp((-g_eng[c]))));
     float v = v4_engram_gate(base, engram[((h * 128u) + c)], gv);
-    S_out[((0u * 128u) + c)] = v;
-    S_out[((1u * 128u) + c)] = v;
-    S_out[((2u * 128u) + c)] = v;
-    S_out[((3u * 128u) + c)] = v;
+    uint off = ((b * 128u) + c);
+    S_out[((0u * stride) + off)] = v;
+    S_out[((1u * stride) + off)] = v;
+    S_out[((2u * stride) + off)] = v;
+    S_out[((3u * stride) + off)] = v;
 }
 """);
 
@@ -1119,55 +1122,63 @@ shared float sQ[128];
 shared float sSc[64];
 void main() {
     uint lx = gl_LocalInvocationID.x;
-    uint win_len = cfg[0u];
-    uint slot = cfg[1u];
-    sQ[lx] = QKV[lx];
-    K_cache[((slot * 128u) + lx)] = QKV[(128u + lx)];
-    V_cache[((slot * 128u) + lx)] = QKV[(256u + lx)];
-    memoryBarrierBuffer(); barrier();
-    if ((lx < 64u)) {
-        uint h = (lx >> 4u);
-        uint w = (lx & 15u);
-        if ((w < win_len)) {
-            uint h_off = (h * 32u);
-            float dot = 0.0;
-            for (uint d = 0u; d < 32u; d++) {
-                dot = (dot + (sQ[(h_off + uint(d))] * K_cache[(((w * 128u) + h_off) + uint(d))]));
-            }
-            sSc[lx] = (dot * 0.176776695);
-        } else {
-            sSc[lx] = (-1.0e9);
-        }
-    }
-    barrier();
-    if ((lx < 4u)) {
-        uint hb = (lx * 16u);
-        float mx = sSc[hb];
-        for (uint w = 1u; w < win_len; w++) {
-            float v = sSc[(hb + w)];
-            if ((v > mx)) {
-                mx = v;
+    uint n_tok = cfg[0u];
+    for (uint bi = 0u; bi < n_tok; bi++) {
+        uint win_len = cfg[(1u + (bi * 3u))];
+        uint base_w = cfg[(2u + (bi * 3u))];
+        uint slot = cfg[(3u + (bi * 3u))];
+        uint qkv_off = (bi * 384u);
+        sQ[lx] = QKV[(qkv_off + lx)];
+        K_cache[((slot * 128u) + lx)] = QKV[((qkv_off + 128u) + lx)];
+        V_cache[((slot * 128u) + lx)] = QKV[((qkv_off + 256u) + lx)];
+        memoryBarrierBuffer(); barrier();
+        if ((lx < 64u)) {
+            uint h = (lx >> 4u);
+            uint w = (lx & 15u);
+            if ((w < win_len)) {
+                uint kw = (base_w + w);
+                uint h_off = (h * 32u);
+                float dot = 0.0;
+                for (uint d = 0u; d < 32u; d++) {
+                    dot = (dot + (sQ[(h_off + uint(d))] * K_cache[(((kw * 128u) + h_off) + uint(d))]));
+                }
+                sSc[lx] = (dot * 0.176776695);
+            } else {
+                sSc[lx] = (-1.0e9);
             }
         }
-        float sum = 0.0;
-        for (uint w = 0u; w < win_len; w++) {
-            float e = exp((sSc[(hb + w)] - mx));
-            sSc[(hb + w)] = e;
-            sum = (sum + e);
+        barrier();
+        if ((lx < 4u)) {
+            uint hb = (lx * 16u);
+            float mx = sSc[hb];
+            for (uint w = 1u; w < win_len; w++) {
+                float v = sSc[(hb + w)];
+                if ((v > mx)) {
+                    mx = v;
+                }
+            }
+            float sum = 0.0;
+            for (uint w = 0u; w < win_len; w++) {
+                float e = exp((sSc[(hb + w)] - mx));
+                sSc[(hb + w)] = e;
+                sum = (sum + e);
+            }
+            float inv = (1.0 / sum);
+            for (uint w = 0u; w < win_len; w++) {
+                sSc[(hb + w)] = (sSc[(hb + w)] * inv);
+            }
         }
-        float inv = (1.0 / sum);
+        barrier();
+        uint h_out = (lx >> 5u);
+        uint hb_out = (h_out * 16u);
+        float acc = 0.0;
         for (uint w = 0u; w < win_len; w++) {
-            sSc[(hb + w)] = (sSc[(hb + w)] * inv);
+            uint kw = (base_w + w);
+            acc = (acc + (sSc[(hb_out + w)] * V_cache[((kw * 128u) + lx)]));
         }
+        Out[((bi * 128u) + lx)] = acc;
+        barrier();
     }
-    barrier();
-    uint h_out = (lx >> 5u);
-    uint hb_out = (h_out * 16u);
-    float acc = 0.0;
-    for (uint w = 0u; w < win_len; w++) {
-        acc = (acc + (sSc[(hb_out + w)] * V_cache[((w * 128u) + lx)]));
-    }
-    Out[lx] = acc;
 }
 """);
 
@@ -1218,8 +1229,9 @@ float v4_dspark_accept(float p_target, float p_draft) {
 
 void main() {
     uint g = gl_LocalInvocationID.x;
-    uint slot = cfg[0u];
-    uint c0 = (g * 16u);
+    uint b = gl_WorkGroupID.y;
+    uint slot = cfg[b];
+    uint c0 = ((b * 64u) + (g * 16u));
     float amax = 0.0;
     for (uint j = 0u; j < 16u; j++) {
         float v = C_new[(c0 + uint(j))];
@@ -1305,8 +1317,10 @@ shared float sScore[256];
 shared float sOc[256];
 void main() {
     uint lx = gl_LocalInvocationID.x;
-    uint cur_len = cfg[0u];
-    sQ[lx] = Q[lx];
+    uint b = gl_WorkGroupID.y;
+    uint cur_len = cfg[((b * 2u) + 0u)];
+    uint base_t = cfg[((b * 2u) + 1u)];
+    sQ[lx] = Q[((b * 128u) + lx)];
     barrier();
     for (uint p = 0u; p < 2u; p++) {
         uint idx = (lx + (uint(p) * 128u));
@@ -1325,14 +1339,15 @@ void main() {
         uint h = (idx >> 6u);
         uint t = (idx & 63u);
         if ((t < cur_len)) {
+            uint kt = (base_t + t);
             uint qa_off = (h * 64u);
             float sc_tot = 0.0;
             for (uint g = 0u; g < 4u; g++) {
                 uint gu = uint(g);
-                float scale = KV_sc[((t * 4u) + gu)];
+                float scale = KV_sc[((kt * 4u) + gu)];
                 for (uint widx = 0u; widx < 2u; widx++) {
                     uint wu = uint(widx);
-                    uint pk = KV_q4[(((t * 8u) + (gu * 2u)) + wu)];
+                    uint pk = KV_q4[(((kt * 8u) + (gu * 2u)) + wu)];
                     uint d0 = ((qa_off + (gu * 16u)) + (wu * 8u));
                     for (uint nib = 0u; nib < 8u; nib++) {
                         float q_c = (int(((pk >> uint((nib * 4u))) & 15u)) - 8);
@@ -1377,9 +1392,10 @@ void main() {
         uint nib_sh = ((d & 7u) * 4u);
         float acc = 0.0;
         for (uint t = 0u; t < cur_len; t++) {
-            uint pk = KV_q4[(((t * 8u) + (g * 2u)) + widx)];
+            uint kt = (base_t + t);
+            uint pk = KV_q4[(((kt * 8u) + (g * 2u)) + widx)];
             float q_c = (int(((pk >> nib_sh) & 15u)) - 8);
-            float val_d = v4_kv4_dequant(q_c, KV_sc[((t * 4u) + g)]);
+            float val_d = v4_kv4_dequant(q_c, KV_sc[((kt * 4u) + g)]);
             acc = (acc + (sScore[(hb + t)] * val_d));
         }
         sOc[idx] = acc;
@@ -1391,7 +1407,7 @@ void main() {
     for (uint d = 0u; d < 64u; d++) {
         out_v = (out_v + (sOc[(oc_off + uint(d))] * W_uv[((uint(d) * 128u) + lx)]));
     }
-    Out[lx] = out_v;
+    Out[((b * 128u) + lx)] = out_v;
 }
 """);
 
@@ -1452,7 +1468,8 @@ shared uint sRoute[3];
 shared float sGateW[3];
 void main() {
     uint lx = gl_LocalInvocationID.x;
-    float xv = H2[lx];
+    uint b = gl_WorkGroupID.y;
+    float xv = H2[((b * 128u) + lx)];
     sX[lx] = xv;
     for (uint e = 0u; e < 4u; e++) {
         uint eu = uint(e);
@@ -1594,7 +1611,269 @@ void main() {
         y_tot = (y_tot + (gw * yv));
         barrier();
     }
-    Y_out[lx] = y_tot;
+    Y_out[((b * 128u) + lx)] = y_tot;
+}
+""");
+
+let SHADER_V4_DEC_RMSNORM = embed_shader("comp", """
+#version 450
+layout(local_size_x = 128) in;
+layout(set = 0, binding = 0) readonly buffer X_Buf { float X[]; };
+layout(set = 0, binding = 1) readonly buffer G_Buf { float G[]; };
+layout(set = 1, binding = 0) buffer Y_Buf { float Y[]; };
+
+// AnTT-verified kernels from package deepseek_v4_core
+float v4_mhc_mix4(float w0, float w1, float w2, float w3, float s0, float s1, float s2, float s3) {
+    return (((w0 * s0) + (w1 * s1)) + ((w2 * s2) + (w3 * s3)));
+}
+
+float v4_engram_gate(float x, float mem, float gate) {
+    return (x + (gate * mem));
+}
+
+bool v4_swa_allowed(int q_pos, int k_pos, int win) {
+    return ((k_pos <= q_pos) && ((q_pos - k_pos) < win));
+}
+
+float v4_softplus_rat(float x) {
+    if ((x < 0.0)) {
+        return (1.0 / (1.0 - x));
+    } else {
+        return (x + (1.0 / (1.0 + x)));
+    }
+}
+
+float v4_moe_shared_combine(float y_shared, float g0, float y0, float g1, float y1) {
+    return (y_shared + ((g0 * y0) + (g1 * y1)));
+}
+
+float v4_kv4_dequant(float q_c, float scale) {
+    return (q_c * scale);
+}
+
+float v4_dspark_accept(float p_target, float p_draft) {
+    if ((p_target >= p_draft)) {
+        return 1.0;
+    } else {
+        return (p_target / p_draft);
+    }
+}
+
+shared float sRed[128];
+void main() {
+    uint lx = gl_LocalInvocationID.x;
+    uint b = gl_WorkGroupID.y;
+    float v = X[((b * 128u) + lx)];
+    sRed[lx] = (v * v);
+    barrier();
+    uint st = 64u;
+    while ((st > 0u)) {
+        if ((lx < st)) {
+            sRed[lx] = (sRed[lx] + sRed[(lx + st)]);
+        }
+        barrier();
+        st = (st >> 1u);
+    }
+    float rstd = (1.0 / sqrt(((sRed[0u] * (1.0 / 128.0)) + 1.0e-5)));
+    Y[((b * 128u) + lx)] = ((v * rstd) * G[lx]);
+}
+""");
+
+let SHADER_V4_DEC_GEMV_FP32 = embed_shader("comp", """
+#version 450
+layout(local_size_x = 128) in;
+layout(set = 0, binding = 0) readonly buffer X_Buf { float X[]; };
+layout(set = 0, binding = 1) readonly buffer W_Buf { float W[]; };
+layout(set = 0, binding = 2) readonly buffer cfg_Buf { uint cfg[]; };
+layout(set = 1, binding = 0) buffer Y_Buf { float Y[]; };
+
+// AnTT-verified kernels from package deepseek_v4_core
+float v4_mhc_mix4(float w0, float w1, float w2, float w3, float s0, float s1, float s2, float s3) {
+    return (((w0 * s0) + (w1 * s1)) + ((w2 * s2) + (w3 * s3)));
+}
+
+float v4_engram_gate(float x, float mem, float gate) {
+    return (x + (gate * mem));
+}
+
+bool v4_swa_allowed(int q_pos, int k_pos, int win) {
+    return ((k_pos <= q_pos) && ((q_pos - k_pos) < win));
+}
+
+float v4_softplus_rat(float x) {
+    if ((x < 0.0)) {
+        return (1.0 / (1.0 - x));
+    } else {
+        return (x + (1.0 / (1.0 + x)));
+    }
+}
+
+float v4_moe_shared_combine(float y_shared, float g0, float y0, float g1, float y1) {
+    return (y_shared + ((g0 * y0) + (g1 * y1)));
+}
+
+float v4_kv4_dequant(float q_c, float scale) {
+    return (q_c * scale);
+}
+
+float v4_dspark_accept(float p_target, float p_draft) {
+    if ((p_target >= p_draft)) {
+        return 1.0;
+    } else {
+        return (p_target / p_draft);
+    }
+}
+
+shared float sX[128];
+void main() {
+    uint lx = gl_LocalInvocationID.x;
+    uint b = gl_WorkGroupID.y;
+    uint K = cfg[0u];
+    uint N = cfg[1u];
+    if ((lx < K)) {
+        sX[lx] = X[((b * K) + lx)];
+    }
+    barrier();
+    if ((lx < N)) {
+        float acc = 0.0;
+        for (uint k = 0u; k < K; k++) {
+            acc = (acc + (sX[k] * W[((k * N) + lx)]));
+        }
+        Y[((b * N) + lx)] = acc;
+    }
+}
+""");
+
+let SHADER_V4_DEC_GEMV_Q4 = embed_shader("comp", """
+#version 450
+layout(local_size_x = 128) in;
+layout(set = 0, binding = 0) readonly buffer X_Buf { float X[]; };
+layout(set = 0, binding = 1) readonly buffer W_q4_Buf { uint W_q4[]; };
+layout(set = 0, binding = 2) readonly buffer W_sc_Buf { float W_sc[]; };
+layout(set = 0, binding = 3) readonly buffer cfg_Buf { uint cfg[]; };
+layout(set = 1, binding = 0) buffer Y_Buf { float Y[]; };
+
+// AnTT-verified kernels from package deepseek_v4_core
+float v4_mhc_mix4(float w0, float w1, float w2, float w3, float s0, float s1, float s2, float s3) {
+    return (((w0 * s0) + (w1 * s1)) + ((w2 * s2) + (w3 * s3)));
+}
+
+float v4_engram_gate(float x, float mem, float gate) {
+    return (x + (gate * mem));
+}
+
+bool v4_swa_allowed(int q_pos, int k_pos, int win) {
+    return ((k_pos <= q_pos) && ((q_pos - k_pos) < win));
+}
+
+float v4_softplus_rat(float x) {
+    if ((x < 0.0)) {
+        return (1.0 / (1.0 - x));
+    } else {
+        return (x + (1.0 / (1.0 + x)));
+    }
+}
+
+float v4_moe_shared_combine(float y_shared, float g0, float y0, float g1, float y1) {
+    return (y_shared + ((g0 * y0) + (g1 * y1)));
+}
+
+float v4_kv4_dequant(float q_c, float scale) {
+    return (q_c * scale);
+}
+
+float v4_dspark_accept(float p_target, float p_draft) {
+    if ((p_target >= p_draft)) {
+        return 1.0;
+    } else {
+        return (p_target / p_draft);
+    }
+}
+
+shared float sX[128];
+void main() {
+    uint lx = gl_LocalInvocationID.x;
+    uint b = gl_WorkGroupID.y;
+    uint K = cfg[0u];
+    uint N = cfg[1u];
+    if ((lx < K)) {
+        sX[lx] = X[((b * K) + lx)];
+    }
+    barrier();
+    if ((lx < N)) {
+        uint n_grps = (K >> 5u);
+        uint q_words = (K >> 3u);
+        uint q_row = (lx * q_words);
+        uint s_row = (lx * n_grps);
+        float acc = 0.0;
+        for (uint g = 0u; g < n_grps; g++) {
+            float sc = W_sc[(s_row + g)];
+            uint k0 = (g * 32u);
+            float dot = 0.0;
+            for (uint widx = 0u; widx < 4u; widx++) {
+                uint wu = uint(widx);
+                uint pk = W_q4[((q_row + (g * 4u)) + wu)];
+                uint kw = (k0 + (wu * 8u));
+                dot = ((((((((dot + ((int((pk & 15u)) - 8) * sX[(kw + 0u)])) + ((int(((pk >> 4u) & 15u)) - 8) * sX[(kw + 1u)])) + ((int(((pk >> 8u) & 15u)) - 8) * sX[(kw + 2u)])) + ((int(((pk >> 12u) & 15u)) - 8) * sX[(kw + 3u)])) + ((int(((pk >> 16u) & 15u)) - 8) * sX[(kw + 4u)])) + ((int(((pk >> 20u) & 15u)) - 8) * sX[(kw + 5u)])) + ((int(((pk >> 24u) & 15u)) - 8) * sX[(kw + 6u)])) + ((int(((pk >> 28u) & 15u)) - 8) * sX[(kw + 7u)]));
+            }
+            acc = (acc + (dot * sc));
+        }
+        Y[((b * N) + lx)] = acc;
+    }
+}
+""");
+
+let SHADER_V4_DEC_PACK_QKV = embed_shader("comp", """
+#version 450
+layout(local_size_x = 128) in;
+layout(set = 0, binding = 0) readonly buffer Q_Buf { float Q[]; };
+layout(set = 0, binding = 1) readonly buffer K_Buf { float K[]; };
+layout(set = 0, binding = 2) readonly buffer V_Buf { float V[]; };
+layout(set = 1, binding = 0) buffer QKV_Buf { float QKV[]; };
+
+// AnTT-verified kernels from package deepseek_v4_core
+float v4_mhc_mix4(float w0, float w1, float w2, float w3, float s0, float s1, float s2, float s3) {
+    return (((w0 * s0) + (w1 * s1)) + ((w2 * s2) + (w3 * s3)));
+}
+
+float v4_engram_gate(float x, float mem, float gate) {
+    return (x + (gate * mem));
+}
+
+bool v4_swa_allowed(int q_pos, int k_pos, int win) {
+    return ((k_pos <= q_pos) && ((q_pos - k_pos) < win));
+}
+
+float v4_softplus_rat(float x) {
+    if ((x < 0.0)) {
+        return (1.0 / (1.0 - x));
+    } else {
+        return (x + (1.0 / (1.0 + x)));
+    }
+}
+
+float v4_moe_shared_combine(float y_shared, float g0, float y0, float g1, float y1) {
+    return (y_shared + ((g0 * y0) + (g1 * y1)));
+}
+
+float v4_kv4_dequant(float q_c, float scale) {
+    return (q_c * scale);
+}
+
+float v4_dspark_accept(float p_target, float p_draft) {
+    if ((p_target >= p_draft)) {
+        return 1.0;
+    } else {
+        return (p_target / p_draft);
+    }
+}
+
+void main() {
+    uint lx = gl_LocalInvocationID.x;
+    uint b = gl_WorkGroupID.y;
+    QKV[((b * 384u) + lx)] = Q[((b * 128u) + lx)];
+    QKV[(((b * 384u) + 128u) + lx)] = K[((b * 128u) + lx)];
+    QKV[(((b * 384u) + 256u) + lx)] = V[((b * 128u) + lx)];
 }
 """);
 
