@@ -29,7 +29,7 @@ static void*   p_objc_msgSend = NULL;
 static void*   (*p_objc_autoreleasePoolPush)(void) = NULL;
 static void    (*p_objc_autoreleasePoolPop)(void*) = NULL;
 
-#define MTL_MAX_BUFS  1024
+#define MTL_MAX_BUFS  8192
 #define MTL_MAX_PIPES 4096
 #define MTL_MAX_BIND  31
 #define MTL_MAX_CMDS  8
@@ -68,14 +68,25 @@ typedef struct {
     int       cap;
 } MtlCmdList;
 
-static void*       g_mtl_lib   = NULL;
-static void*       g_fnd_lib   = NULL;
-static mtl_id      g_mtl_dev   = NULL;
-static mtl_id      g_mtl_queue = NULL;
-static MtlBufSlot  g_mtl_bufs[MTL_MAX_BUFS];
-static MtlPipeSlot g_mtl_pipes[MTL_MAX_PIPES];
-static MtlCmdList  g_mtl_cmds[MTL_MAX_CMDS];
-static int         g_mtl_slot  = 0;
+#define MTL_MAX_PSO_CACHE 256
+
+typedef struct {
+    const uint8_t* ptr;
+    int64_t        len;
+    mtl_id         pso;
+    uint32_t       wg_x, wg_y, wg_z;
+} MtlPsoCacheEntry;
+
+static void*             g_mtl_lib   = NULL;
+static void*             g_fnd_lib   = NULL;
+static mtl_id            g_mtl_dev   = NULL;
+static mtl_id            g_mtl_queue = NULL;
+static MtlBufSlot        g_mtl_bufs[MTL_MAX_BUFS];
+static MtlPipeSlot       g_mtl_pipes[MTL_MAX_PIPES];
+static MtlCmdList        g_mtl_cmds[MTL_MAX_CMDS];
+static MtlPsoCacheEntry  g_mtl_pso_cache[MTL_MAX_PSO_CACHE];
+static int               g_mtl_pso_cnt = 0;
+static int               g_mtl_slot  = 0;
 
 static uint64_t mtl_now_ns(void) {
     struct timespec ts;
@@ -135,6 +146,7 @@ static inline int64_t goose_vk_init(void) {
     memset(g_mtl_bufs, 0, sizeof(g_mtl_bufs));
     memset(g_mtl_pipes, 0, sizeof(g_mtl_pipes));
     memset(g_mtl_cmds, 0, sizeof(g_mtl_cmds));
+    g_mtl_pso_cnt = 0;
     g_mtl_slot = 0;
     return 0;
 }
@@ -222,6 +234,21 @@ static inline int64_t goose_vk_pipe_create(sl_u8 blob, int64_t n_ro, int64_t n_r
     }
     if (slot < 0) return -2;
 
+    // Fast path: reuse cached PSO for identical shader blob (avoids 2400x MSL recompiles!)
+    for (int c = 0; c < g_mtl_pso_cnt; c++) {
+        if (g_mtl_pso_cache[c].ptr == blob.data && g_mtl_pso_cache[c].len == blob.len) {
+            g_mtl_pipes[slot].pso    = g_mtl_pso_cache[c].pso;
+            g_mtl_pipes[slot].wg_x   = g_mtl_pso_cache[c].wg_x;
+            g_mtl_pipes[slot].wg_y   = g_mtl_pso_cache[c].wg_y;
+            g_mtl_pipes[slot].wg_z   = g_mtl_pso_cache[c].wg_z;
+            g_mtl_pipes[slot].n_ro   = (int)n_ro;
+            g_mtl_pipes[slot].n_rw   = (int)n_rw;
+            g_mtl_pipes[slot].n_bufs = 0;
+            g_mtl_pipes[slot].in_use = 1;
+            return (int64_t)slot;
+        }
+    }
+
     uint32_t wx = 256, wy = 1, wz = 1;
     const char* src = (const char*)blob.data;
     int64_t pos = 0;
@@ -280,6 +307,9 @@ static inline int64_t goose_vk_pipe_create(sl_u8 blob, int64_t n_ro, int64_t n_r
     }
     p_objc_autoreleasePoolPop(pool);
 
+    if (g_mtl_pso_cnt < MTL_MAX_PSO_CACHE) {
+        g_mtl_pso_cache[g_mtl_pso_cnt++] = (MtlPsoCacheEntry){ blob.data, blob.len, pso, wx, wy, wz };
+    }
     g_mtl_pipes[slot].pso    = pso;
     g_mtl_pipes[slot].wg_x   = wx;
     g_mtl_pipes[slot].wg_y   = wy;
@@ -430,11 +460,14 @@ static inline void goose_vk_shutdown(void) {
         g_mtl_cmds[i].len = g_mtl_cmds[i].cap = 0;
     }
     for (int i = 0; i < MTL_MAX_PIPES; i++) {
-        if (g_mtl_pipes[i].in_use && g_mtl_pipes[i].pso) {
-            mtl_msg0_v(g_mtl_pipes[i].pso, "release");
-        }
+        g_mtl_pipes[i].pso = NULL;
         g_mtl_pipes[i].in_use = 0;
     }
+    for (int c = 0; c < g_mtl_pso_cnt; c++) {
+        if (g_mtl_pso_cache[c].pso) mtl_msg0_v(g_mtl_pso_cache[c].pso, "release");
+        g_mtl_pso_cache[c].pso = NULL;
+    }
+    g_mtl_pso_cnt = 0;
     for (int i = 0; i < MTL_MAX_BUFS; i++) {
         if (g_mtl_bufs[i].in_use && g_mtl_bufs[i].buf) {
             mtl_msg0_v(g_mtl_bufs[i].buf, "release");
