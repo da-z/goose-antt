@@ -3,13 +3,13 @@
 // Type-checked by `goose check` AND transpiled directly to Vulkan 1.4 SPIR-V
 // via `goose-antt compile-gpu` using the AnTT-verified `examples/flash_attn` core.
 //
-// SOTA-optimized O(T * D) FlashAttention-2 (Br = 64, Bc = 16, D = 64):
+// Pareto-frontier strict-FP32 O(T * D) FlashAttention-2 (Br = 64, Bc = 16, D = 64):
 //   - Reverse Q-block causal load balancing (longest tiles launch first, eliminating tail effect)
 //   - Only 8 KB SMEM total (sK[256] + sV[256], ZERO sP SMEM traffic: s0..s15 stay in registers!)
-//   - Branchless pipelined exp() + PV FMA (hides SFU latency; -1024.0 masks underflow to exact 0.0)
+//   - Native MUFU.EX2 (`gpu_exp2`) with pre-scaled Q (scale * log2(e)), matching Dao (2023)
+//   - k-outer interleaved PV FMA (64 independent FMA chains per k, zero 4-cycle FMA stalls!)
 //   - Cooperative coalesced 128-bit Vec4 loads (4 Vec4s of K + 4 Vec4s of V per thread)
 //   - Zero softmax barriers: each thread owns 1 query row in registers (q0..q15, o0..o15)
-//   - Causal early exit + branchless interior fast path + AnTT-verified diagonal causal mask
 //   - Calls AnTT-verified fa_causal_score, fa_online_max, fa_rescale_shift,
 //     fa_online_denom, and fa_final_norm directly in the GPU kernel!
 
@@ -41,25 +41,25 @@ fn fa_flash_fwd_d64(
     let h: u32 = gpu_wg_y();
     let h_off: u32 = h * T * 16;
     let q_off: u32 = h_off + q * 16;
-    let scale: f32 = 0.125;
+    // Pre-scale Q by (1/sqrt(64)) * log2(e) so exp2(dot) == exp(dot / sqrt(64))
+    let scale_log2e: f32 = 0.18033688;
 
-    // Load Q row once into registers, pre-scaled by 1/sqrt(64) = 0.125
-    let q0: Vec4 = vec4_scale(scale, Q[q_off + 0]);
-    let q1: Vec4 = vec4_scale(scale, Q[q_off + 1]);
-    let q2: Vec4 = vec4_scale(scale, Q[q_off + 2]);
-    let q3: Vec4 = vec4_scale(scale, Q[q_off + 3]);
-    let q4: Vec4 = vec4_scale(scale, Q[q_off + 4]);
-    let q5: Vec4 = vec4_scale(scale, Q[q_off + 5]);
-    let q6: Vec4 = vec4_scale(scale, Q[q_off + 6]);
-    let q7: Vec4 = vec4_scale(scale, Q[q_off + 7]);
-    let q8: Vec4 = vec4_scale(scale, Q[q_off + 8]);
-    let q9: Vec4 = vec4_scale(scale, Q[q_off + 9]);
-    let q10: Vec4 = vec4_scale(scale, Q[q_off + 10]);
-    let q11: Vec4 = vec4_scale(scale, Q[q_off + 11]);
-    let q12: Vec4 = vec4_scale(scale, Q[q_off + 12]);
-    let q13: Vec4 = vec4_scale(scale, Q[q_off + 13]);
-    let q14: Vec4 = vec4_scale(scale, Q[q_off + 14]);
-    let q15: Vec4 = vec4_scale(scale, Q[q_off + 15]);
+    let q0: Vec4 = vec4_scale(scale_log2e, Q[q_off + 0]);
+    let q1: Vec4 = vec4_scale(scale_log2e, Q[q_off + 1]);
+    let q2: Vec4 = vec4_scale(scale_log2e, Q[q_off + 2]);
+    let q3: Vec4 = vec4_scale(scale_log2e, Q[q_off + 3]);
+    let q4: Vec4 = vec4_scale(scale_log2e, Q[q_off + 4]);
+    let q5: Vec4 = vec4_scale(scale_log2e, Q[q_off + 5]);
+    let q6: Vec4 = vec4_scale(scale_log2e, Q[q_off + 6]);
+    let q7: Vec4 = vec4_scale(scale_log2e, Q[q_off + 7]);
+    let q8: Vec4 = vec4_scale(scale_log2e, Q[q_off + 8]);
+    let q9: Vec4 = vec4_scale(scale_log2e, Q[q_off + 9]);
+    let q10: Vec4 = vec4_scale(scale_log2e, Q[q_off + 10]);
+    let q11: Vec4 = vec4_scale(scale_log2e, Q[q_off + 11]);
+    let q12: Vec4 = vec4_scale(scale_log2e, Q[q_off + 12]);
+    let q13: Vec4 = vec4_scale(scale_log2e, Q[q_off + 13]);
+    let q14: Vec4 = vec4_scale(scale_log2e, Q[q_off + 14]);
+    let q15: Vec4 = vec4_scale(scale_log2e, Q[q_off + 15]);
 
     var o0: Vec4 = vec4_splat(0.0);
     var o1: Vec4 = vec4_splat(0.0);
@@ -152,46 +152,114 @@ fn fa_flash_fwd_d64(
 
             let m_new: f32 = fa_online_max(m_cur, m_blk);
             let shift: f32 = fa_rescale_shift(m_cur, m_new);
-            let alpha: f32 = if jb == 0 { 0.0 } else { gpu_exp(shift) };
+            let alpha: f32 = if jb == 0 { 0.0 } else { gpu_exp2(shift) };
 
-            // Issue all 16 exp() calls branchlessly! Since fa_causal_score sets future keys
-            // to -1024.0 and m_new >= -64.0, exp(-1024.0 - m_new) underflows to exact 0.0 in binary32.
-            let p0: f32 = gpu_exp(s0 - m_new);
-            let p1: f32 = gpu_exp(s1 - m_new);
-            let p2: f32 = gpu_exp(s2 - m_new);
-            let p3: f32 = gpu_exp(s3 - m_new);
-            let p4: f32 = gpu_exp(s4 - m_new);
-            let p5: f32 = gpu_exp(s5 - m_new);
-            let p6: f32 = gpu_exp(s6 - m_new);
-            let p7: f32 = gpu_exp(s7 - m_new);
-            let p8: f32 = gpu_exp(s8 - m_new);
-            let p9: f32 = gpu_exp(s9 - m_new);
-            let p10: f32 = gpu_exp(s10 - m_new);
-            let p11: f32 = gpu_exp(s11 - m_new);
-            let p12: f32 = gpu_exp(s12 - m_new);
-            let p13: f32 = gpu_exp(s13 - m_new);
-            let p14: f32 = gpu_exp(s14 - m_new);
-            let p15: f32 = gpu_exp(s15 - m_new);
+            // Native MUFU.EX2 (zero FMUL overhead!)
+            let p0: f32 = gpu_exp2(s0 - m_new);
+            let p1: f32 = gpu_exp2(s1 - m_new);
+            let p2: f32 = gpu_exp2(s2 - m_new);
+            let p3: f32 = gpu_exp2(s3 - m_new);
+            let p4: f32 = gpu_exp2(s4 - m_new);
+            let p5: f32 = gpu_exp2(s5 - m_new);
+            let p6: f32 = gpu_exp2(s6 - m_new);
+            let p7: f32 = gpu_exp2(s7 - m_new);
+            let p8: f32 = gpu_exp2(s8 - m_new);
+            let p9: f32 = gpu_exp2(s9 - m_new);
+            let p10: f32 = gpu_exp2(s10 - m_new);
+            let p11: f32 = gpu_exp2(s11 - m_new);
+            let p12: f32 = gpu_exp2(s12 - m_new);
+            let p13: f32 = gpu_exp2(s13 - m_new);
+            let p14: f32 = gpu_exp2(s14 - m_new);
+            let p15: f32 = gpu_exp2(s15 - m_new);
 
             let l_blk: f32 = ((p0 + p1) + (p2 + p3)) + ((p4 + p5) + (p6 + p7))
                            + ((p8 + p9) + (p10 + p11)) + ((p12 + p13) + (p14 + p15));
 
-            o0 = vec4_fma(p15, sV[240], vec4_fma(p14, sV[224], vec4_fma(p13, sV[208], vec4_fma(p12, sV[192], vec4_fma(p11, sV[176], vec4_fma(p10, sV[160], vec4_fma(p9, sV[144], vec4_fma(p8, sV[128], vec4_fma(p7, sV[112], vec4_fma(p6, sV[96], vec4_fma(p5, sV[80], vec4_fma(p4, sV[64], vec4_fma(p3, sV[48], vec4_fma(p2, sV[32], vec4_fma(p1, sV[16], vec4_fma(p0, sV[0], vec4_scale(alpha, o0)))))))))))))))));
-            o1 = vec4_fma(p15, sV[241], vec4_fma(p14, sV[225], vec4_fma(p13, sV[209], vec4_fma(p12, sV[193], vec4_fma(p11, sV[177], vec4_fma(p10, sV[161], vec4_fma(p9, sV[145], vec4_fma(p8, sV[129], vec4_fma(p7, sV[113], vec4_fma(p6, sV[97], vec4_fma(p5, sV[81], vec4_fma(p4, sV[65], vec4_fma(p3, sV[49], vec4_fma(p2, sV[33], vec4_fma(p1, sV[17], vec4_fma(p0, sV[1], vec4_scale(alpha, o1)))))))))))))))));
-            o2 = vec4_fma(p15, sV[242], vec4_fma(p14, sV[226], vec4_fma(p13, sV[210], vec4_fma(p12, sV[194], vec4_fma(p11, sV[178], vec4_fma(p10, sV[162], vec4_fma(p9, sV[146], vec4_fma(p8, sV[130], vec4_fma(p7, sV[114], vec4_fma(p6, sV[98], vec4_fma(p5, sV[82], vec4_fma(p4, sV[66], vec4_fma(p3, sV[50], vec4_fma(p2, sV[34], vec4_fma(p1, sV[18], vec4_fma(p0, sV[2], vec4_scale(alpha, o2)))))))))))))))));
-            o3 = vec4_fma(p15, sV[243], vec4_fma(p14, sV[227], vec4_fma(p13, sV[211], vec4_fma(p12, sV[195], vec4_fma(p11, sV[179], vec4_fma(p10, sV[163], vec4_fma(p9, sV[147], vec4_fma(p8, sV[131], vec4_fma(p7, sV[115], vec4_fma(p6, sV[99], vec4_fma(p5, sV[83], vec4_fma(p4, sV[67], vec4_fma(p3, sV[51], vec4_fma(p2, sV[35], vec4_fma(p1, sV[19], vec4_fma(p0, sV[3], vec4_scale(alpha, o3)))))))))))))))));
-            o4 = vec4_fma(p15, sV[244], vec4_fma(p14, sV[228], vec4_fma(p13, sV[212], vec4_fma(p12, sV[196], vec4_fma(p11, sV[180], vec4_fma(p10, sV[164], vec4_fma(p9, sV[148], vec4_fma(p8, sV[132], vec4_fma(p7, sV[116], vec4_fma(p6, sV[100], vec4_fma(p5, sV[84], vec4_fma(p4, sV[68], vec4_fma(p3, sV[52], vec4_fma(p2, sV[36], vec4_fma(p1, sV[20], vec4_fma(p0, sV[4], vec4_scale(alpha, o4)))))))))))))))));
-            o5 = vec4_fma(p15, sV[245], vec4_fma(p14, sV[229], vec4_fma(p13, sV[213], vec4_fma(p12, sV[197], vec4_fma(p11, sV[181], vec4_fma(p10, sV[165], vec4_fma(p9, sV[149], vec4_fma(p8, sV[133], vec4_fma(p7, sV[117], vec4_fma(p6, sV[101], vec4_fma(p5, sV[85], vec4_fma(p4, sV[69], vec4_fma(p3, sV[53], vec4_fma(p2, sV[37], vec4_fma(p1, sV[21], vec4_fma(p0, sV[5], vec4_scale(alpha, o5)))))))))))))))));
-            o6 = vec4_fma(p15, sV[246], vec4_fma(p14, sV[230], vec4_fma(p13, sV[214], vec4_fma(p12, sV[198], vec4_fma(p11, sV[182], vec4_fma(p10, sV[166], vec4_fma(p9, sV[150], vec4_fma(p8, sV[134], vec4_fma(p7, sV[118], vec4_fma(p6, sV[102], vec4_fma(p5, sV[86], vec4_fma(p4, sV[70], vec4_fma(p3, sV[54], vec4_fma(p2, sV[38], vec4_fma(p1, sV[22], vec4_fma(p0, sV[6], vec4_scale(alpha, o6)))))))))))))))));
-            o7 = vec4_fma(p15, sV[247], vec4_fma(p14, sV[231], vec4_fma(p13, sV[215], vec4_fma(p12, sV[199], vec4_fma(p11, sV[183], vec4_fma(p10, sV[167], vec4_fma(p9, sV[151], vec4_fma(p8, sV[135], vec4_fma(p7, sV[119], vec4_fma(p6, sV[103], vec4_fma(p5, sV[87], vec4_fma(p4, sV[71], vec4_fma(p3, sV[55], vec4_fma(p2, sV[39], vec4_fma(p1, sV[23], vec4_fma(p0, sV[7], vec4_scale(alpha, o7)))))))))))))))));
-            o8 = vec4_fma(p15, sV[248], vec4_fma(p14, sV[232], vec4_fma(p13, sV[216], vec4_fma(p12, sV[200], vec4_fma(p11, sV[184], vec4_fma(p10, sV[168], vec4_fma(p9, sV[152], vec4_fma(p8, sV[136], vec4_fma(p7, sV[120], vec4_fma(p6, sV[104], vec4_fma(p5, sV[88], vec4_fma(p4, sV[72], vec4_fma(p3, sV[56], vec4_fma(p2, sV[40], vec4_fma(p1, sV[24], vec4_fma(p0, sV[8], vec4_scale(alpha, o8)))))))))))))))));
-            o9 = vec4_fma(p15, sV[249], vec4_fma(p14, sV[233], vec4_fma(p13, sV[217], vec4_fma(p12, sV[201], vec4_fma(p11, sV[185], vec4_fma(p10, sV[169], vec4_fma(p9, sV[153], vec4_fma(p8, sV[137], vec4_fma(p7, sV[121], vec4_fma(p6, sV[105], vec4_fma(p5, sV[89], vec4_fma(p4, sV[73], vec4_fma(p3, sV[57], vec4_fma(p2, sV[41], vec4_fma(p1, sV[25], vec4_fma(p0, sV[9], vec4_scale(alpha, o9)))))))))))))))));
-            o10 = vec4_fma(p15, sV[250], vec4_fma(p14, sV[234], vec4_fma(p13, sV[218], vec4_fma(p12, sV[202], vec4_fma(p11, sV[186], vec4_fma(p10, sV[170], vec4_fma(p9, sV[154], vec4_fma(p8, sV[138], vec4_fma(p7, sV[122], vec4_fma(p6, sV[106], vec4_fma(p5, sV[90], vec4_fma(p4, sV[74], vec4_fma(p3, sV[58], vec4_fma(p2, sV[42], vec4_fma(p1, sV[26], vec4_fma(p0, sV[10], vec4_scale(alpha, o10)))))))))))))))));
-            o11 = vec4_fma(p15, sV[251], vec4_fma(p14, sV[235], vec4_fma(p13, sV[219], vec4_fma(p12, sV[203], vec4_fma(p11, sV[187], vec4_fma(p10, sV[171], vec4_fma(p9, sV[155], vec4_fma(p8, sV[139], vec4_fma(p7, sV[123], vec4_fma(p6, sV[107], vec4_fma(p5, sV[91], vec4_fma(p4, sV[75], vec4_fma(p3, sV[59], vec4_fma(p2, sV[43], vec4_fma(p1, sV[27], vec4_fma(p0, sV[11], vec4_scale(alpha, o11)))))))))))))))));
-            o12 = vec4_fma(p15, sV[252], vec4_fma(p14, sV[236], vec4_fma(p13, sV[220], vec4_fma(p12, sV[204], vec4_fma(p11, sV[188], vec4_fma(p10, sV[172], vec4_fma(p9, sV[156], vec4_fma(p8, sV[140], vec4_fma(p7, sV[124], vec4_fma(p6, sV[108], vec4_fma(p5, sV[92], vec4_fma(p4, sV[76], vec4_fma(p3, sV[60], vec4_fma(p2, sV[44], vec4_fma(p1, sV[28], vec4_fma(p0, sV[12], vec4_scale(alpha, o12)))))))))))))))));
-            o13 = vec4_fma(p15, sV[253], vec4_fma(p14, sV[237], vec4_fma(p13, sV[221], vec4_fma(p12, sV[205], vec4_fma(p11, sV[189], vec4_fma(p10, sV[173], vec4_fma(p9, sV[157], vec4_fma(p8, sV[141], vec4_fma(p7, sV[125], vec4_fma(p6, sV[109], vec4_fma(p5, sV[93], vec4_fma(p4, sV[77], vec4_fma(p3, sV[61], vec4_fma(p2, sV[45], vec4_fma(p1, sV[29], vec4_fma(p0, sV[13], vec4_scale(alpha, o13)))))))))))))))));
-            o14 = vec4_fma(p15, sV[254], vec4_fma(p14, sV[238], vec4_fma(p13, sV[222], vec4_fma(p12, sV[206], vec4_fma(p11, sV[190], vec4_fma(p10, sV[174], vec4_fma(p9, sV[158], vec4_fma(p8, sV[142], vec4_fma(p7, sV[126], vec4_fma(p6, sV[110], vec4_fma(p5, sV[94], vec4_fma(p4, sV[78], vec4_fma(p3, sV[62], vec4_fma(p2, sV[46], vec4_fma(p1, sV[30], vec4_fma(p0, sV[14], vec4_scale(alpha, o14)))))))))))))))));
-            o15 = vec4_fma(p15, sV[255], vec4_fma(p14, sV[239], vec4_fma(p13, sV[223], vec4_fma(p12, sV[207], vec4_fma(p11, sV[191], vec4_fma(p10, sV[175], vec4_fma(p9, sV[159], vec4_fma(p8, sV[143], vec4_fma(p7, sV[127], vec4_fma(p6, sV[111], vec4_fma(p5, sV[95], vec4_fma(p4, sV[79], vec4_fma(p3, sV[63], vec4_fma(p2, sV[47], vec4_fma(p1, sV[31], vec4_fma(p0, sV[15], vec4_scale(alpha, o15)))))))))))))))));
+            // Rescale o0..o15, then k-outer interleaved FMA across all 16 Vec4 accumulators
+            o0 = vec4_scale(alpha, o0); o1 = vec4_scale(alpha, o1); o2 = vec4_scale(alpha, o2); o3 = vec4_scale(alpha, o3);
+            o4 = vec4_scale(alpha, o4); o5 = vec4_scale(alpha, o5); o6 = vec4_scale(alpha, o6); o7 = vec4_scale(alpha, o7);
+            o8 = vec4_scale(alpha, o8); o9 = vec4_scale(alpha, o9); o10 = vec4_scale(alpha, o10); o11 = vec4_scale(alpha, o11);
+            o12 = vec4_scale(alpha, o12); o13 = vec4_scale(alpha, o13); o14 = vec4_scale(alpha, o14); o15 = vec4_scale(alpha, o15);
+
+            o0 = vec4_fma(p0, sV[0], o0); o1 = vec4_fma(p0, sV[1], o1); o2 = vec4_fma(p0, sV[2], o2); o3 = vec4_fma(p0, sV[3], o3);
+            o4 = vec4_fma(p0, sV[4], o4); o5 = vec4_fma(p0, sV[5], o5); o6 = vec4_fma(p0, sV[6], o6); o7 = vec4_fma(p0, sV[7], o7);
+            o8 = vec4_fma(p0, sV[8], o8); o9 = vec4_fma(p0, sV[9], o9); o10 = vec4_fma(p0, sV[10], o10); o11 = vec4_fma(p0, sV[11], o11);
+            o12 = vec4_fma(p0, sV[12], o12); o13 = vec4_fma(p0, sV[13], o13); o14 = vec4_fma(p0, sV[14], o14); o15 = vec4_fma(p0, sV[15], o15);
+
+            o0 = vec4_fma(p1, sV[16], o0); o1 = vec4_fma(p1, sV[17], o1); o2 = vec4_fma(p1, sV[18], o2); o3 = vec4_fma(p1, sV[19], o3);
+            o4 = vec4_fma(p1, sV[20], o4); o5 = vec4_fma(p1, sV[21], o5); o6 = vec4_fma(p1, sV[22], o6); o7 = vec4_fma(p1, sV[23], o7);
+            o8 = vec4_fma(p1, sV[24], o8); o9 = vec4_fma(p1, sV[25], o9); o10 = vec4_fma(p1, sV[26], o10); o11 = vec4_fma(p1, sV[27], o11);
+            o12 = vec4_fma(p1, sV[28], o12); o13 = vec4_fma(p1, sV[29], o13); o14 = vec4_fma(p1, sV[30], o14); o15 = vec4_fma(p1, sV[31], o15);
+
+            o0 = vec4_fma(p2, sV[32], o0); o1 = vec4_fma(p2, sV[33], o1); o2 = vec4_fma(p2, sV[34], o2); o3 = vec4_fma(p2, sV[35], o3);
+            o4 = vec4_fma(p2, sV[36], o4); o5 = vec4_fma(p2, sV[37], o5); o6 = vec4_fma(p2, sV[38], o6); o7 = vec4_fma(p2, sV[39], o7);
+            o8 = vec4_fma(p2, sV[40], o8); o9 = vec4_fma(p2, sV[41], o9); o10 = vec4_fma(p2, sV[42], o10); o11 = vec4_fma(p2, sV[43], o11);
+            o12 = vec4_fma(p2, sV[44], o12); o13 = vec4_fma(p2, sV[45], o13); o14 = vec4_fma(p2, sV[46], o14); o15 = vec4_fma(p2, sV[47], o15);
+
+            o0 = vec4_fma(p3, sV[48], o0); o1 = vec4_fma(p3, sV[49], o1); o2 = vec4_fma(p3, sV[50], o2); o3 = vec4_fma(p3, sV[51], o3);
+            o4 = vec4_fma(p3, sV[52], o4); o5 = vec4_fma(p3, sV[53], o5); o6 = vec4_fma(p3, sV[54], o6); o7 = vec4_fma(p3, sV[55], o7);
+            o8 = vec4_fma(p3, sV[56], o8); o9 = vec4_fma(p3, sV[57], o9); o10 = vec4_fma(p3, sV[58], o10); o11 = vec4_fma(p3, sV[59], o11);
+            o12 = vec4_fma(p3, sV[60], o12); o13 = vec4_fma(p3, sV[61], o13); o14 = vec4_fma(p3, sV[62], o14); o15 = vec4_fma(p3, sV[63], o15);
+
+            o0 = vec4_fma(p4, sV[64], o0); o1 = vec4_fma(p4, sV[65], o1); o2 = vec4_fma(p4, sV[66], o2); o3 = vec4_fma(p4, sV[67], o3);
+            o4 = vec4_fma(p4, sV[68], o4); o5 = vec4_fma(p4, sV[69], o5); o6 = vec4_fma(p4, sV[70], o6); o7 = vec4_fma(p4, sV[71], o7);
+            o8 = vec4_fma(p4, sV[72], o8); o9 = vec4_fma(p4, sV[73], o9); o10 = vec4_fma(p4, sV[74], o10); o11 = vec4_fma(p4, sV[75], o11);
+            o12 = vec4_fma(p4, sV[76], o12); o13 = vec4_fma(p4, sV[77], o13); o14 = vec4_fma(p4, sV[78], o14); o15 = vec4_fma(p4, sV[79], o15);
+
+            o0 = vec4_fma(p5, sV[80], o0); o1 = vec4_fma(p5, sV[81], o1); o2 = vec4_fma(p5, sV[82], o2); o3 = vec4_fma(p5, sV[83], o3);
+            o4 = vec4_fma(p5, sV[84], o4); o5 = vec4_fma(p5, sV[85], o5); o6 = vec4_fma(p5, sV[86], o6); o7 = vec4_fma(p5, sV[87], o7);
+            o8 = vec4_fma(p5, sV[88], o8); o9 = vec4_fma(p5, sV[89], o9); o10 = vec4_fma(p5, sV[90], o10); o11 = vec4_fma(p5, sV[91], o11);
+            o12 = vec4_fma(p5, sV[92], o12); o13 = vec4_fma(p5, sV[93], o13); o14 = vec4_fma(p5, sV[94], o14); o15 = vec4_fma(p5, sV[95], o15);
+
+            o0 = vec4_fma(p6, sV[96], o0); o1 = vec4_fma(p6, sV[97], o1); o2 = vec4_fma(p6, sV[98], o2); o3 = vec4_fma(p6, sV[99], o3);
+            o4 = vec4_fma(p6, sV[100], o4); o5 = vec4_fma(p6, sV[101], o5); o6 = vec4_fma(p6, sV[102], o6); o7 = vec4_fma(p6, sV[103], o7);
+            o8 = vec4_fma(p6, sV[104], o8); o9 = vec4_fma(p6, sV[105], o9); o10 = vec4_fma(p6, sV[106], o10); o11 = vec4_fma(p6, sV[107], o11);
+            o12 = vec4_fma(p6, sV[108], o12); o13 = vec4_fma(p6, sV[109], o13); o14 = vec4_fma(p6, sV[110], o14); o15 = vec4_fma(p6, sV[111], o15);
+
+            o0 = vec4_fma(p7, sV[112], o0); o1 = vec4_fma(p7, sV[113], o1); o2 = vec4_fma(p7, sV[114], o2); o3 = vec4_fma(p7, sV[115], o3);
+            o4 = vec4_fma(p7, sV[116], o4); o5 = vec4_fma(p7, sV[117], o5); o6 = vec4_fma(p7, sV[118], o6); o7 = vec4_fma(p7, sV[119], o7);
+            o8 = vec4_fma(p7, sV[120], o8); o9 = vec4_fma(p7, sV[121], o9); o10 = vec4_fma(p7, sV[122], o10); o11 = vec4_fma(p7, sV[123], o11);
+            o12 = vec4_fma(p7, sV[124], o12); o13 = vec4_fma(p7, sV[125], o13); o14 = vec4_fma(p7, sV[126], o14); o15 = vec4_fma(p7, sV[127], o15);
+
+            o0 = vec4_fma(p8, sV[128], o0); o1 = vec4_fma(p8, sV[129], o1); o2 = vec4_fma(p8, sV[130], o2); o3 = vec4_fma(p8, sV[131], o3);
+            o4 = vec4_fma(p8, sV[132], o4); o5 = vec4_fma(p8, sV[133], o5); o6 = vec4_fma(p8, sV[134], o6); o7 = vec4_fma(p8, sV[135], o7);
+            o8 = vec4_fma(p8, sV[136], o8); o9 = vec4_fma(p8, sV[137], o9); o10 = vec4_fma(p8, sV[138], o10); o11 = vec4_fma(p8, sV[139], o11);
+            o12 = vec4_fma(p8, sV[140], o12); o13 = vec4_fma(p8, sV[141], o13); o14 = vec4_fma(p8, sV[142], o14); o15 = vec4_fma(p8, sV[143], o15);
+
+            o0 = vec4_fma(p9, sV[144], o0); o1 = vec4_fma(p9, sV[145], o1); o2 = vec4_fma(p9, sV[146], o2); o3 = vec4_fma(p9, sV[147], o3);
+            o4 = vec4_fma(p9, sV[148], o4); o5 = vec4_fma(p9, sV[149], o5); o6 = vec4_fma(p9, sV[150], o6); o7 = vec4_fma(p9, sV[151], o7);
+            o8 = vec4_fma(p9, sV[152], o8); o9 = vec4_fma(p9, sV[153], o9); o10 = vec4_fma(p9, sV[154], o10); o11 = vec4_fma(p9, sV[155], o11);
+            o12 = vec4_fma(p9, sV[156], o12); o13 = vec4_fma(p9, sV[157], o13); o14 = vec4_fma(p9, sV[158], o14); o15 = vec4_fma(p9, sV[159], o15);
+
+            o0 = vec4_fma(p10, sV[160], o0); o1 = vec4_fma(p10, sV[161], o1); o2 = vec4_fma(p10, sV[162], o2); o3 = vec4_fma(p10, sV[163], o3);
+            o4 = vec4_fma(p10, sV[164], o4); o5 = vec4_fma(p10, sV[165], o5); o6 = vec4_fma(p10, sV[166], o6); o7 = vec4_fma(p10, sV[167], o7);
+            o8 = vec4_fma(p10, sV[168], o8); o9 = vec4_fma(p10, sV[169], o9); o10 = vec4_fma(p10, sV[170], o10); o11 = vec4_fma(p10, sV[171], o11);
+            o12 = vec4_fma(p10, sV[172], o12); o13 = vec4_fma(p10, sV[173], o13); o14 = vec4_fma(p10, sV[174], o14); o15 = vec4_fma(p10, sV[175], o15);
+
+            o0 = vec4_fma(p11, sV[176], o0); o1 = vec4_fma(p11, sV[177], o1); o2 = vec4_fma(p11, sV[178], o2); o3 = vec4_fma(p11, sV[179], o3);
+            o4 = vec4_fma(p11, sV[180], o4); o5 = vec4_fma(p11, sV[181], o5); o6 = vec4_fma(p11, sV[182], o6); o7 = vec4_fma(p11, sV[183], o7);
+            o8 = vec4_fma(p11, sV[184], o8); o9 = vec4_fma(p11, sV[185], o9); o10 = vec4_fma(p11, sV[186], o10); o11 = vec4_fma(p11, sV[187], o11);
+            o12 = vec4_fma(p11, sV[188], o12); o13 = vec4_fma(p11, sV[189], o13); o14 = vec4_fma(p11, sV[190], o14); o15 = vec4_fma(p11, sV[191], o15);
+
+            o0 = vec4_fma(p12, sV[192], o0); o1 = vec4_fma(p12, sV[193], o1); o2 = vec4_fma(p12, sV[194], o2); o3 = vec4_fma(p12, sV[195], o3);
+            o4 = vec4_fma(p12, sV[196], o4); o5 = vec4_fma(p12, sV[197], o5); o6 = vec4_fma(p12, sV[198], o6); o7 = vec4_fma(p12, sV[199], o7);
+            o8 = vec4_fma(p12, sV[200], o8); o9 = vec4_fma(p12, sV[201], o9); o10 = vec4_fma(p12, sV[202], o10); o11 = vec4_fma(p12, sV[203], o11);
+            o12 = vec4_fma(p12, sV[204], o12); o13 = vec4_fma(p12, sV[205], o13); o14 = vec4_fma(p12, sV[206], o14); o15 = vec4_fma(p12, sV[207], o15);
+
+            o0 = vec4_fma(p13, sV[208], o0); o1 = vec4_fma(p13, sV[209], o1); o2 = vec4_fma(p13, sV[210], o2); o3 = vec4_fma(p13, sV[211], o3);
+            o4 = vec4_fma(p13, sV[212], o4); o5 = vec4_fma(p13, sV[213], o5); o6 = vec4_fma(p13, sV[214], o6); o7 = vec4_fma(p13, sV[215], o7);
+            o8 = vec4_fma(p13, sV[216], o8); o9 = vec4_fma(p13, sV[217], o9); o10 = vec4_fma(p13, sV[218], o10); o11 = vec4_fma(p13, sV[219], o11);
+            o12 = vec4_fma(p13, sV[220], o12); o13 = vec4_fma(p13, sV[221], o13); o14 = vec4_fma(p13, sV[222], o14); o15 = vec4_fma(p13, sV[223], o15);
+
+            o0 = vec4_fma(p14, sV[224], o0); o1 = vec4_fma(p14, sV[225], o1); o2 = vec4_fma(p14, sV[226], o2); o3 = vec4_fma(p14, sV[227], o3);
+            o4 = vec4_fma(p14, sV[228], o4); o5 = vec4_fma(p14, sV[229], o5); o6 = vec4_fma(p14, sV[230], o6); o7 = vec4_fma(p14, sV[231], o7);
+            o8 = vec4_fma(p14, sV[232], o8); o9 = vec4_fma(p14, sV[233], o9); o10 = vec4_fma(p14, sV[234], o10); o11 = vec4_fma(p14, sV[235], o11);
+            o12 = vec4_fma(p14, sV[236], o12); o13 = vec4_fma(p14, sV[237], o13); o14 = vec4_fma(p14, sV[238], o14); o15 = vec4_fma(p14, sV[239], o15);
+
+            o0 = vec4_fma(p15, sV[240], o0); o1 = vec4_fma(p15, sV[241], o1); o2 = vec4_fma(p15, sV[242], o2); o3 = vec4_fma(p15, sV[243], o3);
+            o4 = vec4_fma(p15, sV[244], o4); o5 = vec4_fma(p15, sV[245], o5); o6 = vec4_fma(p15, sV[246], o6); o7 = vec4_fma(p15, sV[247], o7);
+            o8 = vec4_fma(p15, sV[248], o8); o9 = vec4_fma(p15, sV[249], o9); o10 = vec4_fma(p15, sV[250], o10); o11 = vec4_fma(p15, sV[251], o11);
+            o12 = vec4_fma(p15, sV[252], o12); o13 = vec4_fma(p15, sV[253], o13); o14 = vec4_fma(p15, sV[254], o14); o15 = vec4_fma(p15, sV[255], o15);
 
             l_cur = fa_online_denom(l_cur, alpha, l_blk);
             m_cur = m_new;
@@ -217,5 +285,5 @@ fn fa_flash_fwd_d64(
     O[q_off + 13] = vec4_scale(inv_l, o13);
     O[q_off + 14] = vec4_scale(inv_l, o14);
     O[q_off + 15] = vec4_scale(inv_l, o15);
-    LSE[h * T + q] = m_cur + gpu_log(l_cur);
+    LSE[h * T + q] = m_cur * 0.69314718 + gpu_log(l_cur);
 }

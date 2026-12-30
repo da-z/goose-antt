@@ -15,7 +15,8 @@ echo "=== 1. Compiling idiomatic Goose GPU kernels + AnTT-verified cores ==="
     ./bin/goose-antt compile-gpu gpu/mri_cs_kernels.goose gpu/mri_cs_shaders.goose examples/mri_cs && \
     ./bin/goose-antt compile-gpu gpu/cryo_em_kernels.goose gpu/cryo_em_shaders.goose examples/cryo_em && \
     ./bin/goose-antt compile-gpu gpu/protein_evo_kernels.goose gpu/protein_evo_shaders.goose examples/protein_evo && \
-    ./bin/goose-antt compile-gpu gpu/flash_attn_kernels.goose gpu/flash_attn_shaders.goose examples/flash_attn)
+    ./bin/goose-antt compile-gpu gpu/flash_attn_kernels.goose gpu/flash_attn_shaders.goose examples/flash_attn && \
+    ./bin/goose-antt compile-gpu gpu/flash_attn_tc_kernels.goose gpu/flash_attn_tc_shaders.goose examples/flash_attn)
 
 echo "=== 2. Building Goose GPU binaries (embed_shader -> Vulkan 1.4 SPIR-V) ==="
 GOOSE_CC=clang "$ROOT/bin/goose" build "$ROOT/gpu/epi_seir_gpu.goose" -o "$BIN/goose_epi_gpu"

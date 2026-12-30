@@ -60,6 +60,10 @@ typedef uint64_t VkFence;
 #define VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO      40
 #define VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO         42
 #define VK_STRUCTURE_TYPE_MEMORY_BARRIER                    46
+#define VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES   1000082000
+#define VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES         1000083000
+#define VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES   1000211000
+#define VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR 1000506000
 
 #define VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU 2
 #define VK_QUEUE_COMPUTE_BIT 0x00000002
@@ -142,6 +146,38 @@ typedef struct {
     uint32_t enabledExtensionCount; const char* const* ppEnabledExtensionNames;
     const void* pEnabledFeatures;
 } VkDeviceCreateInfo;
+
+typedef struct {
+    char extensionName[256];
+    uint32_t specVersion;
+} VkExtensionProperties;
+
+typedef struct {
+    int32_t sType; void* pNext;
+    VkBool32 storageBuffer16BitAccess;
+    VkBool32 uniformAndStorageBuffer16BitAccess;
+    VkBool32 storagePushConstant16;
+    VkBool32 storageInputOutput16;
+} VkPhysicalDevice16BitStorageFeatures;
+
+typedef struct {
+    int32_t sType; void* pNext;
+    VkBool32 shaderFloat16;
+    VkBool32 shaderInt8;
+} VkPhysicalDeviceShaderFloat16Int8Features;
+
+typedef struct {
+    int32_t sType; void* pNext;
+    VkBool32 vulkanMemoryModel;
+    VkBool32 vulkanMemoryModelDeviceScope;
+    VkBool32 vulkanMemoryModelAvailabilityVisibilityChains;
+} VkPhysicalDeviceVulkanMemoryModelFeatures;
+
+typedef struct {
+    int32_t sType; void* pNext;
+    VkBool32 cooperativeMatrix;
+    VkBool32 cooperativeMatrixRobustBufferAccess;
+} VkPhysicalDeviceCooperativeMatrixFeaturesKHR;
 
 typedef struct {
     int32_t sType; const void* pNext; VkFlags flags;
@@ -265,6 +301,7 @@ static VkResult (*p_vkEnumeratePhysicalDevices)(VkInstance, uint32_t*, VkPhysica
 static void     (*p_vkGetPhysicalDeviceProperties)(VkPhysicalDevice, VkPhysicalDeviceProperties*);
 static void     (*p_vkGetPhysicalDeviceQueueFamilyProperties)(VkPhysicalDevice, uint32_t*, VkQueueFamilyProperties*);
 static void     (*p_vkGetPhysicalDeviceMemoryProperties)(VkPhysicalDevice, VkPhysicalDeviceMemoryProperties*);
+static VkResult (*p_vkEnumerateDeviceExtensionProperties)(VkPhysicalDevice, const char*, uint32_t*, VkExtensionProperties*);
 static VkResult (*p_vkCreateDevice)(VkPhysicalDevice, const VkDeviceCreateInfo*, const void*, VkDevice*);
 static void     (*p_vkDestroyDevice)(VkDevice, const void*);
 static void     (*p_vkGetDeviceQueue)(VkDevice, uint32_t, uint32_t, VkQueue*);
@@ -391,6 +428,7 @@ int64_t goose_vk_init(void) {
     LOAD_SYM(vkCreateInstance); LOAD_SYM(vkDestroyInstance);
     LOAD_SYM(vkEnumeratePhysicalDevices); LOAD_SYM(vkGetPhysicalDeviceProperties);
     LOAD_SYM(vkGetPhysicalDeviceQueueFamilyProperties); LOAD_SYM(vkGetPhysicalDeviceMemoryProperties);
+    LOAD_SYM(vkEnumerateDeviceExtensionProperties);
     LOAD_SYM(vkCreateDevice); LOAD_SYM(vkDestroyDevice); LOAD_SYM(vkGetDeviceQueue);
     LOAD_SYM(vkCreateBuffer); LOAD_SYM(vkDestroyBuffer); LOAD_SYM(vkGetBufferMemoryRequirements);
     LOAD_SYM(vkAllocateMemory); LOAD_SYM(vkFreeMemory); LOAD_SYM(vkBindBufferMemory);
@@ -411,7 +449,7 @@ int64_t goose_vk_init(void) {
     VkApplicationInfo app = {
         .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
         .pApplicationName = "goose-antt-gpu",
-        .apiVersion = (1u << 22) | (1u << 12), // Vulkan 1.1
+        .apiVersion = (1u << 22) | (3u << 12), // Vulkan 1.3 (supports VK_KHR_cooperative_matrix + FP16)
     };
     VkInstanceCreateInfo ici = {
         .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
@@ -448,6 +486,44 @@ int64_t goose_vk_init(void) {
         if (qprops[i].queueFlags & VK_QUEUE_COMPUTE_BIT) { g_qfam = i; break; }
     }
 
+    // Probe for VK_KHR_cooperative_matrix (Blackwell/Ampere/Ada Tensor Cores in Vulkan 1.3+)
+    int has_coop_mat = 0;
+    uint32_t ext_cnt = 0;
+    if (p_vkEnumerateDeviceExtensionProperties(g_phys, NULL, &ext_cnt, NULL) == VK_SUCCESS && ext_cnt > 0) {
+        VkExtensionProperties* exts = (VkExtensionProperties*)malloc((size_t)ext_cnt * sizeof(VkExtensionProperties));
+        if (exts) {
+            if (p_vkEnumerateDeviceExtensionProperties(g_phys, NULL, &ext_cnt, exts) == VK_SUCCESS) {
+                for (uint32_t i = 0; i < ext_cnt; i++) {
+                    if (strcmp(exts[i].extensionName, "VK_KHR_cooperative_matrix") == 0) {
+                        has_coop_mat = 1;
+                        break;
+                    }
+                }
+            }
+            free(exts);
+        }
+    }
+
+    VkPhysicalDeviceCooperativeMatrixFeaturesKHR cm_feat = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR,
+        .pNext = NULL, .cooperativeMatrix = 1, .cooperativeMatrixRobustBufferAccess = 0,
+    };
+    VkPhysicalDeviceVulkanMemoryModelFeatures vmm_feat = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES,
+        .pNext = &cm_feat, .vulkanMemoryModel = 1, .vulkanMemoryModelDeviceScope = 1,
+        .vulkanMemoryModelAvailabilityVisibilityChains = 0,
+    };
+    VkPhysicalDeviceShaderFloat16Int8Features f16_feat = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES,
+        .pNext = &vmm_feat, .shaderFloat16 = 1, .shaderInt8 = 0,
+    };
+    VkPhysicalDevice16BitStorageFeatures s16_feat = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES,
+        .pNext = &f16_feat, .storageBuffer16BitAccess = 1,
+        .uniformAndStorageBuffer16BitAccess = 0, .storagePushConstant16 = 0, .storageInputOutput16 = 0,
+    };
+    const char* dev_exts[1] = { "VK_KHR_cooperative_matrix" };
+
     float prio = 1.0f;
     VkDeviceQueueCreateInfo qci = {
         .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
@@ -455,9 +531,18 @@ int64_t goose_vk_init(void) {
     };
     VkDeviceCreateInfo dci = {
         .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+        .pNext = has_coop_mat ? (const void*)&s16_feat : NULL,
         .queueCreateInfoCount = 1, .pQueueCreateInfos = &qci,
+        .enabledExtensionCount = has_coop_mat ? 1u : 0u,
+        .ppEnabledExtensionNames = has_coop_mat ? dev_exts : NULL,
     };
-    if (p_vkCreateDevice(g_phys, &dci, NULL, &g_dev) != VK_SUCCESS) return -4;
+    if (p_vkCreateDevice(g_phys, &dci, NULL, &g_dev) != VK_SUCCESS) {
+        // Fallback to core compute device if optional Tensor Core features unavailable
+        dci.pNext = NULL;
+        dci.enabledExtensionCount = 0;
+        dci.ppEnabledExtensionNames = NULL;
+        if (p_vkCreateDevice(g_phys, &dci, NULL, &g_dev) != VK_SUCCESS) return -4;
+    }
     p_vkGetDeviceQueue(g_dev, g_qfam, 0, &g_queue);
     p_vkGetPhysicalDeviceMemoryProperties(g_phys, &g_mem_props);
 

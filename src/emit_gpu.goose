@@ -11,6 +11,7 @@
 //      `let SHADER_<NAME> = embed_shader("comp", """...""");` Vulkan SPIR-V shaders.
 
 import std;
+import os;
 import strbuf;
 import ast;
 import manifest;
@@ -27,6 +28,10 @@ fn glsl_scalar_type(pool: const AstPool&, ty_id: i64) -> const u8[:], bool {
     if name == "u32" { return "uint", true; }
     if name == "bool" { return "bool", true; }
     if name == "Vec4" { return "vec4", true; }
+    if name == "F16" { return "float16_t", true; }
+    if name == "CoopMatA" { return "coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseA>", true; }
+    if name == "CoopMatB" { return "coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseB>", true; }
+    if name == "CoopMatC" { return "coopmat<float, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>", true; }
     return "", false;
 }
 
@@ -278,6 +283,12 @@ recursive fn emit_glsl_expr(
             format(out, ")");
             return true;
         }
+        if cname == "gpu_exp2" && e.list_len == 1 {
+            format(out, "exp2(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
         if cname == "gpu_log" && e.list_len == 1 {
             format(out, "log(");
             if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
@@ -301,6 +312,69 @@ recursive fn emit_glsl_expr(
             format(out, ") + ");
             if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 2], false, uint_vars, out, err) { return false; }
             format(out, ")");
+            return true;
+        }
+        if cname == "f16_from_f32" && e.list_len == 1 {
+            format(out, "float16_t(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
+        if cname == "f16_to_f32" && e.list_len == 1 {
+            format(out, "float(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
+        if cname == "coop_init_a" && e.list_len == 0 {
+            format(out, "coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseA>(float16_t(0.0))");
+            return true;
+        }
+        if cname == "coop_init_b" && e.list_len == 0 {
+            format(out, "coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseB>(float16_t(0.0))");
+            return true;
+        }
+        if cname == "coop_zero_c" && e.list_len == 0 {
+            format(out, "coopmat<float, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>(0.0)");
+            return true;
+        }
+        if cname == "coop_mma" && e.list_len == 3 {
+            format(out, "coopMatMulAdd(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 1], false, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 2], false, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
+        if (cname == "coop_load_a_row" || cname == "coop_load_b_row" || cname == "coop_load_b_col" || cname == "coop_load_c_row") && e.list_len == 4 {
+            let layout_s = if cname == "coop_load_b_col" {
+                "gl_CooperativeMatrixLayoutColumnMajor"
+            } else {
+                "gl_CooperativeMatrixLayoutRowMajor"
+            };
+            format(out, "coopMatLoad(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 1], false, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 2], true, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 3], true, uint_vars, out, err) { return false; }
+            format(out, ", ", layout_s, ")");
+            return true;
+        }
+        if cname == "coop_store_c_row" && e.list_len == 4 {
+            format(out, "coopMatStore(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 1], false, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 2], true, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 3], true, uint_vars, out, err) { return false; }
+            format(out, ", gl_CooperativeMatrixLayoutRowMajor)");
             return true;
         }
         format(out, cname, "(");
@@ -565,6 +639,11 @@ recursive fn emit_glsl_block_stmts(
                     format(out, "barrier();\n");
                     continue;
                 }
+                if cname == "gpu_subgroup_barrier" {
+                    emit_indent(out, depth);
+                    format(out, "subgroupBarrier();\n");
+                    continue;
+                }
             }
             if ex.kind == EX_IF {
                 emit_indent(out, depth);
@@ -698,47 +777,115 @@ fn emit_gpu_kernel_shader(
         else { upper.push(ch); }
     }
 
-    format(out, "let SHADER_", upper, " = embed_shader(\"comp\", \"\"\"\n");
-    format(out, "#version 450\n");
-    if wg_y == 1 && wg_z == 1 {
-        format(out, "layout(local_size_x = ", wg_x, ") in;\n");
-    } else if wg_z == 1 {
-        format(out, "layout(local_size_x = ", wg_x, ", local_size_y = ", wg_y, ") in;\n");
-    } else {
-        format(out, "layout(local_size_x = ", wg_x, ", local_size_y = ", wg_y, ", local_size_z = ", wg_z, ") in;\n");
-    }
-
     var uint_vars: Sym[>..] = [];
     var vec4_vars: Sym[>..] = [];
+    var param_has_f16 = false;
+    for pi in 0..fd.params_len {
+        let p = pool.params[fd.params_off + pi];
+        let t = pool.types[p.ty];
+        let ety, _ = glsl_scalar_type(pool, t.inner);
+        if ety == "uint" { uint_vars.push(p.name); }
+        if ety == "vec4" { vec4_vars.push(p.name); }
+        if ety == "float16_t" { param_has_f16 = true; }
+    }
+
+    var body_glsl: u8[>..] = [];
+    if !emit_glsl_block_stmts(pool, fd.body_expr, 1, true, true, false, fname, uint_vars, vec4_vars, body_glsl, err) {
+        return false;
+    }
+
+    let uses_coop_mat = param_has_f16 || find(shared_decls, "float16_t") >= 0 || find(body_glsl, "coopmat<") >= 0 || find(body_glsl, "float16_t") >= 0 || find(body_glsl, "subgroupBarrier(") >= 0;
+
     var ro_idx: i64 = 0;
     var rw_idx: i64 = 0;
+    var buf_decls: u8[>..] = [];
+    let layout_prefix: const u8[:] = if uses_coop_mat { "std430, " } else { "" };
     for pi in 0..fd.params_len {
         let p = pool.params[fd.params_off + pi];
         let pname = sym_str(pool.arena, p.name);
         let t = pool.types[p.ty];
         let ety, _ = glsl_scalar_type(pool, t.inner);
-        if ety == "uint" { uint_vars.push(p.name); }
-        if ety == "vec4" { vec4_vars.push(p.name); }
         if t.is_const {
-            format(out, "layout(set = 0, binding = ", ro_idx, ") readonly buffer ", pname, "_Buf { ", ety, " ", pname, "[]; };\n");
+            format(buf_decls, "layout(", layout_prefix, "set = 0, binding = ", ro_idx, ") readonly buffer ", pname, "_Buf { ", ety, " ", pname, "[]; };\n");
             ro_idx += 1;
         } else {
-            format(out, "layout(set = 1, binding = ", rw_idx, ") buffer ", pname, "_Buf { ", ety, " ", pname, "[]; };\n");
+            format(buf_decls, "layout(", layout_prefix, "set = 1, binding = ", rw_idx, ") buffer ", pname, "_Buf { ", ety, " ", pname, "[]; };\n");
             rw_idx += 1;
         }
     }
 
+    var glsl_src: u8[>..] = [];
+    format(glsl_src, "#version 450\n");
+    if uses_coop_mat {
+        format(glsl_src, "#extension GL_KHR_memory_scope_semantics : enable\n");
+        format(glsl_src, "#extension GL_KHR_cooperative_matrix : enable\n");
+        format(glsl_src, "#extension GL_KHR_shader_subgroup_basic : enable\n");
+        format(glsl_src, "#extension GL_EXT_shader_explicit_arithmetic_types_float16 : enable\n");
+    }
+    if wg_y == 1 && wg_z == 1 {
+        format(glsl_src, "layout(local_size_x = ", wg_x, ") in;\n");
+    } else if wg_z == 1 {
+        format(glsl_src, "layout(local_size_x = ", wg_x, ", local_size_y = ", wg_y, ") in;\n");
+    } else {
+        format(glsl_src, "layout(local_size_x = ", wg_x, ", local_size_y = ", wg_y, ", local_size_z = ", wg_z, ") in;\n");
+    }
+    format(glsl_src, buf_decls);
     if helpers_glsl.len > 0 {
-        format(out, "\n", helpers_glsl);
+        format(glsl_src, "\n", helpers_glsl);
     }
     if shared_decls.len > 0 {
-        format(out, shared_decls);
+        format(glsl_src, shared_decls);
     }
-    format(out, "void main() {\n");
-    if !emit_glsl_block_stmts(pool, fd.body_expr, 1, true, true, false, fname, uint_vars, vec4_vars, out, err) {
+    format(glsl_src, "void main() {\n", body_glsl, "}\n");
+
+    if !uses_coop_mat {
+        format(out, "let SHADER_", upper, " = embed_shader(\"comp\", \"\"\"\n", glsl_src, "\"\"\");\n\n");
+        return true;
+    }
+
+    // Compile VK_KHR_cooperative_matrix / FP16 shader to raw Vulkan 1.3 SPIR-V via glslangValidator
+    let uniq_id = clock_ns();
+    var tmp_comp: u8[>..] = [];
+    var tmp_spv: u8[>..] = [];
+    var tmp_opt: u8[>..] = [];
+    format(tmp_comp, "/tmp/goose-antt/", fname, "_", uniq_id, ".comp");
+    format(tmp_spv, "/tmp/goose-antt/", fname, "_", uniq_id, ".raw.spv");
+    format(tmp_opt, "/tmp/goose-antt/", fname, "_", uniq_id, ".spv");
+    var rm_cmd: u8[>..] = [];
+    format(rm_cmd, "rm -f ", tmp_comp, " ", tmp_spv, " ", tmp_opt);
+    var mk_out: u8[>..] = [];
+    let _ = run_shell_cmd("mkdir -p /tmp/goose-antt", mk_out);
+    if !write_file_atomic(tmp_comp, glsl_src) {
+        format(err, "compile-gpu: failed writing ", tmp_comp);
         return false;
     }
-    format(out, "}\n\"\"\");\n\n");
+    var cmd: u8[>..] = [];
+    format(cmd, "glslangValidator -V --target-env vulkan1.3 ", tmp_comp, " -o ", tmp_spv, " 2>&1 && (spirv-opt -O ", tmp_spv, " -o ", tmp_opt, " 2>/dev/null || cp ", tmp_spv, " ", tmp_opt, ")");
+    var cmd_out: u8[>..] = [];
+    let rc = run_shell_cmd(cmd, cmd_out);
+    if rc != 0 {
+        let _ = run_shell_cmd(rm_cmd, mk_out);
+        format(err, "compile-gpu: glslangValidator failed for ", fname, ":\n", cmd_out);
+        return false;
+    }
+    var spv: u8[>..] = [];
+    if !read_file(tmp_opt, spv) || spv.len == 0 {
+        let _ = run_shell_cmd(rm_cmd, mk_out);
+        format(err, "compile-gpu: failed reading SPIR-V ", tmp_opt);
+        return false;
+    }
+    let _ = run_shell_cmd(rm_cmd, mk_out);
+
+    format(out, "// Compiled to Vulkan 1.3 SPIR-V (VK_KHR_cooperative_matrix Tensor Cores, ", spv.len, " bytes)\n");
+    format(out, "const SHADER_", upper, ": u8[", spv.len, "] = [\n");
+    for bi in 0..spv.len {
+        if bi % 16 == 0 { format(out, "    "); }
+        format(out, spv[bi] as i64);
+        if bi + 1 < spv.len { format(out, ","); }
+        if bi % 16 == 15 || bi + 1 == spv.len { format(out, "\n"); }
+        else { format(out, " "); }
+    }
+    format(out, "];\n\n");
     return true;
 }
 

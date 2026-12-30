@@ -79,13 +79,66 @@ fn gpu_ly() -> u32 { return 0; }
 fn gpu_gid_x() -> u32 { return 0; }
 fn gpu_gid_y() -> u32 { return 0; }
 fn gpu_barrier() {}
+fn gpu_subgroup_barrier() {}
 
 // Scalar GPU math intrinsics (lowered to GLSL 450 built-ins)
 fn gpu_rsqrt(x: f32) -> f32 { return 1.0 / sqrt(x); }
 fn gpu_sqrt(x: f32) -> f32 { return sqrt(x); }
 fn gpu_exp(x: f32) -> f32 { return exp(x); }
+fn gpu_exp2(x: f32) -> f32 { return exp2(x); }
 fn gpu_log(x: f32) -> f32 { return log(x); }
 fn gpu_pow(x: f32, y: f32) -> f32 { return pow(x, y); }
 fn gpu_max(a: f32, b: f32) -> f32 { return if a > b { a } else { b }; }
 fn gpu_min(a: f32, b: f32) -> f32 { return if a < b { a } else { b }; }
 fn gpu_abs(x: f32) -> f32 { return if x < 0.0 { -x } else { x }; }
+
+// 16-bit half-precision element & Vulkan 1.3 VK_KHR_cooperative_matrix Tensor Core intrinsics
+// (lowered by `goose-antt compile-gpu` to GL_KHR_cooperative_matrix / Blackwell HMMA.161616.F32)
+struct F16 {
+    bits: u16,
+}
+
+fn f16_from_f32(x: f32) -> F16 {
+    let _ = x;
+    return F16 { bits: 0 };
+}
+
+fn f16_to_f32(x: F16) -> f32 {
+    return x.bits;
+}
+
+struct CoopMatA { v: f32 }
+struct CoopMatB { v: f32 }
+struct CoopMatC { v: f32 }
+
+fn coop_init_a() -> CoopMatA { return CoopMatA { v: 0.0 }; }
+fn coop_init_b() -> CoopMatB { return CoopMatB { v: 0.0 }; }
+fn coop_zero_c() -> CoopMatC { return CoopMatC { v: 0.0 }; }
+
+fn coop_load_a_row(dst: CoopMatA&, buf: const F16[:], offset: u32, stride: u32) {
+    let _ = offset + stride + (buf.len as u32);
+    dst.v = 0.0;
+}
+
+fn coop_load_b_row(dst: CoopMatB&, buf: const F16[:], offset: u32, stride: u32) {
+    let _ = offset + stride + (buf.len as u32);
+    dst.v = 0.0;
+}
+
+fn coop_load_b_col(dst: CoopMatB&, buf: const F16[:], offset: u32, stride: u32) {
+    let _ = offset + stride + (buf.len as u32);
+    dst.v = 0.0;
+}
+
+fn coop_load_c_row(dst: CoopMatC&, buf: const f32[:], offset: u32, stride: u32) {
+    let _ = offset + stride + (buf.len as u32);
+    dst.v = 0.0;
+}
+
+fn coop_store_c_row(src: CoopMatC, buf: f32[:], offset: u32, stride: u32) {
+    let _ = src.v + (offset + stride + (buf.len as u32));
+}
+
+fn coop_mma(a: CoopMatA, b: CoopMatB, acc: CoopMatC) -> CoopMatC {
+    return CoopMatC { v: a.v * b.v + acc.v };
+}
