@@ -912,8 +912,7 @@ fn emit_gpu_kernel_shader(
         format(msl_src, "static inline float2 unpackHalf2x16(uint u) { return float2(as_type<half2>(u)); }\n");
         format(msl_src, "static inline float inversesqrt(float x) { return rsqrt(x); }\n");
         format(msl_src, "static inline int dotPacked4x8EXT(int a, int b) {\n");
-        format(msl_src, "    char4 va = as_type<char4>(a); char4 vb = as_type<char4>(b);\n");
-        format(msl_src, "    return int(va.x)*int(vb.x) + int(va.y)*int(vb.y) + int(va.z)*int(vb.z) + int(va.w)*int(vb.w);\n");
+        format(msl_src, "    return int(dot(float4(as_type<char4>(a)), float4(as_type<char4>(b))));\n");
         format(msl_src, "}\n");
         format(msl_src, "template<typename T> static inline T subgroupAdd(T x) { return simd_sum(x); }\n");
         format(msl_src, "template<typename T> static inline T subgroupMax(T x) { return simd_max(x); }\n");
