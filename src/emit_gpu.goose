@@ -383,6 +383,18 @@ recursive fn emit_glsl_expr(
             format(out, "))");
             return true;
         }
+        if cname == "gpu_unpack_f16_lo" && e.list_len == 1 {
+            format(out, "unpackHalf2x16(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], true, uint_vars, out, err) { return false; }
+            format(out, ").x");
+            return true;
+        }
+        if cname == "gpu_unpack_f16_hi" && e.list_len == 1 {
+            format(out, "unpackHalf2x16(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], true, uint_vars, out, err) { return false; }
+            format(out, ").y");
+            return true;
+        }
         if cname == "coop_init_a" && e.list_len == 0 {
             format(out, "coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseA>(float16_t(0.0))");
             return true;

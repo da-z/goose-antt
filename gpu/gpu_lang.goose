@@ -105,6 +105,8 @@ fn gpu_dp4a(a: u32, b: u32) -> i32 {
     let b3 = ((b >> 24) & 255) as i32; let sb3 = if b3 >= 128 { b3 - 256 } else { b3 };
     return a0 * sb0 + a1 * sb1 + a2 * sb2 + a3 * sb3;
 }
+fn gpu_unpack_f16_lo(v: u32) -> f32 { return 0.0; }
+fn gpu_unpack_f16_hi(v: u32) -> f32 { return 0.0; }
 
 // Scalar GPU math intrinsics (lowered to GLSL 450 built-ins)
 fn gpu_rsqrt(x: f32) -> f32 { return 1.0 / sqrt(x); }
