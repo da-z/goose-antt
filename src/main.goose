@@ -5,8 +5,9 @@ import os;
 import manifest;
 import runner;
 import fuzz;
+import emit_gpu;
 
-const USAGE = "usage:\n  goose-antt emit <pkg-dir>\n  goose-antt verify <pkg-dir> [--no-cache] [--core|--no-core]\n  goose-antt audit <pkg-dir>\n  goose-antt fuzz <pkg-dir> [--max-mutants N] [--strict]\n  goose-antt --help\n";
+const USAGE = "usage:\n  goose-antt emit <pkg-dir>\n  goose-antt verify <pkg-dir> [--no-cache] [--core|--no-core]\n  goose-antt audit <pkg-dir>\n  goose-antt fuzz <pkg-dir> [--max-mutants N] [--strict]\n  goose-antt emit-gpu <pkg-dir> <out.glsl>\n  goose-antt --help\n";
 
 fn main() {
     let av = args();
@@ -56,6 +57,21 @@ fn main() {
                 format(report, "spec warnings: ", warns, "\n");
                 format(report, lint_out);
             }
+        }
+        write_stdout(report);
+        return;
+    }
+
+    if cmd == "emit-gpu" {
+        if av.len != 4 {
+            write_stderr("goose-antt: emit-gpu expects <pkg-dir> <out.glsl>\n");
+            exit(2);
+        }
+        if !emit_gpu_package(av[2], av[3], report, err) {
+            var msg: u8[>..] = [];
+            format(msg, "goose-antt: ", err, "\n");
+            write_stderr(msg);
+            exit(1);
         }
         write_stdout(report);
         return;

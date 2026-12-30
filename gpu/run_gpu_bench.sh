@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Reproducible AnTT-Verified Goose GPU (Vulkan 1.4 SPIR-V) vs CUDA 13.5 benchmark suite.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+BIN="/tmp/opencode/goose-gpu-bin"
+mkdir -p "$BIN"
+trap 'rm -rf "$BIN"' EXIT
+
+echo "=== 1. Emitting AnTT-verified GLSL 450 kernels from proved Goose ASTs ==="
+"$ROOT/bin/goose-antt" emit-gpu "$ROOT/examples/epi_seir" "$ROOT/gpu/epi_verified_glsl.goose"
+"$ROOT/bin/goose-antt" emit-gpu "$ROOT/examples/hodgkin_huxley" "$ROOT/gpu/hh_verified_glsl.goose"
+"$ROOT/bin/goose-antt" emit-gpu "$ROOT/examples/quantum_chem" "$ROOT/gpu/qchem_verified_glsl.goose"
+
+echo "=== 2. Building Goose GPU binaries (embed_shader -> Vulkan 1.4 SPIR-V) ==="
+GOOSE_CC=clang "$ROOT/bin/goose" build "$ROOT/gpu/epi_seir_gpu.goose" -o "$BIN/goose_epi_gpu"
+GOOSE_CC=clang "$ROOT/bin/goose" build "$ROOT/gpu/hh_gpu.goose" -o "$BIN/goose_hh_gpu"
+GOOSE_CC=clang "$ROOT/bin/goose" build "$ROOT/gpu/qchem_gpu.goose" -o "$BIN/goose_qchem_gpu"
+
+echo "=== 3. Building CUDA 13.5 baselines (-O3 and -O3 --use_fast_math) ==="
+NVCC="${NVCC:-/opt/cuda/bin/nvcc}"
+"$NVCC" -O3 -arch=native "$ROOT/gpu/epi_seir_cuda.cu" -o "$BIN/cuda_epi"
+"$NVCC" -O3 -arch=native --use_fast_math "$ROOT/gpu/epi_seir_cuda.cu" -o "$BIN/cuda_epi_fm"
+"$NVCC" -O3 -arch=native "$ROOT/gpu/hh_cuda.cu" -o "$BIN/cuda_hh"
+"$NVCC" -O3 -arch=native --use_fast_math "$ROOT/gpu/hh_cuda.cu" -o "$BIN/cuda_hh_fm"
+"$NVCC" -O3 -arch=native "$ROOT/gpu/qchem_cuda.cu" -o "$BIN/cuda_qchem"
+"$NVCC" -O3 -arch=native --use_fast_math "$ROOT/gpu/qchem_cuda.cu" -o "$BIN/cuda_qchem_fm"
+
+echo "=== 4. Running RTX 5080 Head-to-Head Benchmarks ==="
+echo "--- [1/3] Epidemic SEIR (1.05M scenarios x 365 days x 20 iters = 7.65B region-days) ---"
+"$BIN/goose_epi_gpu"
+"$BIN/cuda_epi"
+echo "(with --use_fast_math):"
+"$BIN/cuda_epi_fm"
+
+echo "--- [2/3] Hodgkin-Huxley (262K neurons x 2,000 steps x 4 iters = 2.10B neuron-steps) ---"
+"$BIN/goose_hh_gpu"
+"$BIN/cuda_hh"
+echo "(with --use_fast_math):"
+"$BIN/cuda_hh_fm"
+
+echo "--- [3/3] Quantum Chemistry Boys F_0..F_4 (67.1M quartets x 20 iters = 1.34B quartets) ---"
+"$BIN/goose_qchem_gpu"
+"$BIN/cuda_qchem"
+echo "(with --use_fast_math):"
+"$BIN/cuda_qchem_fm"

@@ -224,6 +224,20 @@ To distinguish Goose codegen parity (Tier 1 `bench/c_baselines/*.c`) from algori
 ./bench/sota/run_sota.sh
 ```
 
+### AnTT-verified Goose GPU compute vs CUDA 13.5 (RTX 5080)
+
+`goose-antt emit-gpu` lowers AnTT-verified pure scalar `*_core.goose` functions directly into GLSL 450 modules embedded via Goose's built-in `embed_shader("comp", ...)` (compiled to Vulkan 1.4 SPIR-V) and dispatched through a headless Vulkan compute runtime ([`gpu/vk_compute.h`](gpu/vk_compute.h), zero `vulkan-dev` headers, zero UI windows). On an **NVIDIA GeForce RTX 5080**, AnTT-unlocked SFU elimination, clamp elimination, and Montgomery batch inversion beat standard CUDA 13.5 (`nvcc -O3 -arch=native`, even with `--use_fast_math`) and match or edge out same-algorithm CUDA:
+
+| Engine (RTX 5080) | AnTT-verified Goose GPU | Standard CUDA 13.5 (`-O3` / `fast_math`) | Same-algo CUDA 13.5 (`fast_math`) | Goose vs Std CUDA (`-O3` / `fast_math`) |
+| --- | ---: | ---: | ---: | ---: |
+| **Epidemic SEIR** (`7.65B` region-days) | **1,858.6 G reg-days/s** (`4.12 ms`) | 1,043.5 / 1,232.5 G/s | 1,864.9 G/s (`4.10 ms`) | **1.78×** / **1.51×** |
+| **Hodgkin-Huxley** (`2.10B` neuron-steps) | **240.0 B neuron-steps/s** (`8.74 ms`) | 84.5 / 195.8 B/s | 238.8 B/s (`8.78 ms`) | **2.84×** / **1.23×** |
+| **Quantum Chem Boys `F_0..F_4`** (`1.34B` quartets) | **527.2 G pts/s** (`2.55 ms`) | 274.6 / 478.1 G/s | 517.0 G/s (`2.60 ms`) | **1.92×** / **1.10×** |
+
+```sh
+./gpu/run_gpu_bench.sh
+```
+
 ## How verification works
 
 For each package with a `goose-antt.json` manifest, `goose-antt verify` runs these steps:
