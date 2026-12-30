@@ -4,9 +4,10 @@ Goose AnTT is a general-purpose formal verification backend and FFI boundary aud
 
 For each package, the `goose-antt` CLI typechecks every source file with `goose check`, cross-checks declared functions with `goose doc`, enforces an explicit `allow-ffi` boundary on `extern` declarations, lowers checked Goose code into AnTT types, executable models, proof obligations, and a seal, and rechecks the full proof closure in `antt-core --kernel proved`.
 
-The repository includes twenty-six example packages demonstrating `goose-antt` across computational science, systems programming, and graphics (241 contracts, zero axioms, zero holes):
+The repository includes twenty-seven example packages demonstrating `goose-antt` across computational science, deep learning/Transformers, systems programming, and graphics (250 contracts, zero axioms, zero holes):
 
 - Twenty-one pure Goose computational science engines with zero `extern` declarations and full-width AVX-512 SIMD kernels (`u8[64]`, `i16[32]`, `i32[16]`, `f32[16]`, `f64[8]`, and `u64[8]`): `examples/dna_align/` (13 contracts), `examples/hodgkin_huxley/` (14 contracts), `examples/molecular_dynamics/` (16 contracts), `examples/pair_hmm/` (10 contracts), `examples/quantum_chem/` (10 contracts), `examples/pme_electrostatics/` (8 contracts), `examples/mc_dose/` (8 contracts), `examples/vina_dock/` (8 contracts), `examples/ctdna_call/` (8 contracts), `examples/wfa_align/` (8 contracts), `examples/tumor_pde/` (8 contracts), `examples/fusion_pic/` (8 contracts), `examples/phylo_like/` (8 contracts), `examples/rad_transfer/` (8 contracts), `examples/ct_recon/` (8 contracts), `examples/tsunami_swe/` (8 contracts), `examples/battery_spme/` (8 contracts), `examples/seismic_fdtd/` (8 contracts), `examples/cardiac_mono/` (8 contracts), `examples/wildfire_spread/` (8 contracts), and `examples/epi_seir/` (8 contracts).
+- One pure Goose deep learning and Transformer library (`examples/goose_torch/`, 9 contracts, 0 externs) lowered to RTX 5080 Vulkan SPIR-V via `goose-antt emit-gpu` to train real MNIST digit recognition (`97.71%` test accuracy in `322.9 ms`) and Karpathy's `nanoGPT` (`744.0 K tok/s`, Tiny Shakespeare loss `4.226 -> 1.654` in `5.58 s`).
 - Five packages verified against unmodified specifications from [`anthropics/rattle`](https://github.com/anthropics/rattle): `examples/rounding/` (13 contracts, 0 externs), `examples/chunks/` (2 contracts, 0 externs), `examples/zlib/` (10 contracts, 0 externs), `examples/ray_tracer_pure/` (12 contracts, 0 externs), and `examples/ray_tracer/` (13 contracts, 27 audited externs).
 
 ## Computational science benchmarks
@@ -132,10 +133,10 @@ ANTT_CACHE_DIR=/tmp/goose-logic-cache ./bin/antt check -j 4 goose_logic/src
 ./bin/antt-core --kernel proved --allow-native-ext nat --show GooseLogic.Tests.all_ok /tmp/goose-logic-cache
 ```
 
-Verify and audit all twenty-six examples from a fresh cache:
+Verify and audit all twenty-seven examples from a fresh cache:
 
 ```sh
-for pkg in ray_tracer_pure ray_tracer rounding chunks zlib dna_align hodgkin_huxley molecular_dynamics pair_hmm quantum_chem pme_electrostatics mc_dose vina_dock ctdna_call wfa_align tumor_pde fusion_pic phylo_like rad_transfer ct_recon tsunami_swe battery_spme seismic_fdtd cardiac_mono wildfire_spread epi_seir; do
+for pkg in ray_tracer_pure ray_tracer rounding chunks zlib dna_align hodgkin_huxley molecular_dynamics pair_hmm quantum_chem pme_electrostatics mc_dose vina_dock ctdna_call wfa_align tumor_pde fusion_pic phylo_like rad_transfer ct_recon tsunami_swe battery_spme seismic_fdtd cardiac_mono wildfire_spread epi_seir goose_torch; do
   ./bin/goose-antt verify "examples/$pkg" --no-cache --core
   ./bin/goose-antt audit "examples/$pkg"
 done
@@ -238,6 +239,17 @@ To distinguish Goose codegen parity (Tier 1 `bench/c_baselines/*.c`) from algori
 ./gpu/run_gpu_bench.sh
 ```
 
+### Goose-Torch GPU deep learning: MNIST & Karpathy `nanoGPT` (RTX 5080)
+
+Built directly on top of the zero-axiom AnTT-verified [`examples/goose_torch/`](examples/goose_torch/README.md) primitives (`gt_relu`, `gt_relu_bwd`, `gt_gelu_approx`, `gt_softmax_shift`, `gt_cross_entropy`, `gt_rmsnorm_denom`, `gt_causal_mask`, `gt_adamw_step`, `gt_relu16`) lowered to Vulkan SPIR-V via `goose-antt emit-gpu` and `embed_shader("comp", ...)`:
+
+- **Real MNIST handwritten digit recognition (`gpu/mnist_train_gpu.goose`)**: `784 -> 256 -> 10` MLP trained end-to-end on all 60,000 official MNIST training images (10 epochs = 600K image-steps) in **308.9 ms GPU / 322.9 ms wall time** (`1.86 M imgs/s`), reaching **97.71% held-out test accuracy** (`test_loss = 0.0795`, all 10,000 test images evaluated in `0.85 ms`).
+- **Karpathy `nanoGPT` (`gpu/nanogpt_gpu.goose`)**: Complete 2-layer Pre-LN Transformer (`418,688` params, `C=128`, 4-head causal self-attention with AnTT-verified zero future-token leakage, RMSNorm, SFU-free GELU MLP, AdamW) trained end-to-end on Tiny Shakespeare (1,000 steps = 4.10M tokens) in **5.51 s GPU / 5.58 s wall time** (**744.0 K tok/s**, loss `4.226 -> 1.654`), generating Shakespearean dialogue from prompt `"ROMEO:\n"`.
+
+```sh
+./gpu/run_ml_gpu.sh
+```
+
 ## How verification works
 
 For each package with a `goose-antt.json` manifest, `goose-antt verify` runs these steps:
@@ -251,7 +263,7 @@ For each package with a `goose-antt.json` manifest, `goose-antt verify` runs the
 
 ## Proved scope and trust boundary
 
-All twenty-six examples verify with zero axioms and zero holes.
+All twenty-seven examples verify with zero axioms and zero holes.
 
 - `examples/ray_tracer_pure` (12 contracts, 0 externs) proves `binary64` exactness and rounding (`p_fixed`, `p_point`, `p_fraction`, `p_color`, `p_die`, `p_develop_tone`, `p_develop`), `binary32` exactness (`f_fixed`), all 12 BVH containment inequalities (`box1_join`), `IsI16` bounds (`sat_add_i16`), 16-lane center-ray `Rounds binary32` (`simd16_sphere_discriminant`), and 16-lane `IsMinF32` (`simd16_select_closer`), plus type-checked witnesses for `picture`, `SpecConverges`, `HitIsFirst`, and `Quadratic` against Goose-generated `Rattle.optics.types`.
 - `examples/ray_tracer` (13 contracts, 27 audited externs) proves `p_fixed`, `p_point`, `p_fraction`, `p_color`, `p_die`, `p_develop_tone`, and `p_develop` in `plain.goose`, `f_fixed`, `f_point`, `box1_join`, and `sat_add_i16` in `bvh.goose`, and the 16-lane tree bounds `reduce_min16` and `reduce_max16` in `fast.goose`.
@@ -279,6 +291,7 @@ All twenty-six examples verify with zero axioms and zero holes.
 - `examples/cardiac_mono` (8 contracts, 0 externs) proves 3D diffusion CFL stability (`card_cfl_ok`), exact IEEE 754 gap-junction flux antisymmetry (`card_diff_flux`), transmembrane potential `[0, 1]` invariance (`card_clamp01`, `card_u_step`, `card_u_step16`), resting-state equilibrium (`card_ap_react`), pole-free recovery rate positivity (`card_eps_rate`), and `[0, 4]` recovery gate invariance (`card_v_step`).
 - `examples/wildfire_spread` (8 contracts, 0 externs) proves 2D advection-diffusion CFL stability (`wf_cfl_ok`), Rothermel cubic moisture damping `[0, 1]` (`wf_moisture_damp`), non-negative spread rate with zero-intensity equilibrium (`wf_rothermel_ros`), monotone `[0, 1]` fuel consumption (`wf_fuel_burn`, `wf_fuel_burn16`), upwind-diffusion smoke flux with zero-wind uniform equilibrium (`wf_smoke_flux`), and bounded smoke/temperature updates (`wf_smoke_step`, `wf_temp_step`).
 - `examples/epi_seir` (8 contracts, 0 externs) proves monotone Padé(1,1) transition probability `[0, 1]` with zero-rate identity (`epi_prob_step`), disease-free force of infection (`epi_foi`), bounded compartment flows `0 <= d <= comp` (`epi_flow`, `epi_flow16`), monotone susceptible depletion (`epi_s_next`), `[0, 1]` compartment invariance (`epi_e_next`, `epi_i_next`), and monotone immunity accumulation (`epi_r_next`).
+- `examples/goose_torch` (9 contracts, 0 externs) proves ReLU non-negativity and dominance (`gt_relu`, `gt_relu16`), ReLU subgradient zeroing (`gt_relu_bwd`), SFU-free GELU boundedness and zero preservation (`gt_gelu_approx`), overflow-free max-shifted softmax (`gt_softmax_shift`), non-negative cross-entropy (`gt_cross_entropy`), pole-free RMSNorm denominator (`gt_rmsnorm_denom`), exact causal self-attention future masking (`gt_causal_mask`), and bounded AdamW updates (`gt_adamw_step`).
 
 `goose-antt` verifies pure Goose at the lowered source and model level. The trusted base includes the Goose front end, C code generation, the C compiler, the `goose-antt` lowering pass, AnTT (`antt` and `antt-core`), the AnTT native extensions declared in each manifest (`nat` across packages, plus `char` and `string` in `examples/chunks`), and any `extern` FFI kernels listed in `allow-ffi` (`crowd_asm.h` in `examples/ray_tracer`). Whole-program driver loops (full path-tracing loops, Smith-Waterman multi-row drivers, Triple-Padé evaluation in `hh_step_2packs_inter`, GROMACS cluster-list assembly, the 2-row Pair-HMM driver loop in `pair_hmm_read_vs_16haps`, the `quantum_chem` and `pme_electrostatics` 2-pack FMA helpers, the `mc_dose` lockstep transport loop, and `crowd_asm.h` kernels) are outside the contracted kernel set.
 

@@ -77,8 +77,10 @@ typedef uint64_t VkFence;
 #define VK_COMMAND_BUFFER_LEVEL_PRIMARY 0
 #define VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT 0x00000001
 #define VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT 0x00000800
+#define VK_PIPELINE_STAGE_HOST_BIT 0x00004000
 #define VK_ACCESS_SHADER_READ_BIT 0x00000020
 #define VK_ACCESS_SHADER_WRITE_BIT 0x00000040
+#define VK_ACCESS_HOST_READ_BIT 0x00002000
 
 typedef struct {
     int32_t sType; const void* pNext;
@@ -299,13 +301,14 @@ static void     (*p_vkCmdPipelineBarrier)(VkCommandBuffer, VkFlags, VkFlags, VkF
 static VkResult (*p_vkQueueSubmit)(VkQueue, uint32_t, const VkSubmitInfo*, VkFence);
 static VkResult (*p_vkQueueWaitIdle)(VkQueue);
 
-#define MAX_BUFS 64
-#define MAX_PIPES 32
+#define MAX_BUFS 256
+#define MAX_PIPES 128
 
 typedef struct {
     VkBuffer buf;
     VkDeviceMemory mem;
     VkDeviceSize size;
+    void* mapped;
     int in_use;
 } BufSlot;
 
@@ -469,10 +472,10 @@ int64_t goose_vk_init(void) {
     };
     if (p_vkAllocateCommandBuffers(g_dev, &cbai, &g_cmd) != VK_SUCCESS) return -6;
 
-    VkDescriptorPoolSize dps = { .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 512 };
+    VkDescriptorPoolSize dps = { .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 2048 };
     VkDescriptorPoolCreateInfo dpci = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-        .maxSets = 64, .poolSizeCount = 1, .pPoolSizes = &dps,
+        .maxSets = 256, .poolSizeCount = 1, .pPoolSizes = &dps,
     };
     if (p_vkCreateDescriptorPool(g_dev, &dpci, NULL, &g_desc_pool) != VK_SUCCESS) return -7;
     return 0;
@@ -482,7 +485,8 @@ void goose_vk_print_device(void) {
     printf("Vulkan GPU: %s\n", g_gpu_name);
 }
 
-int64_t goose_vk_buf_create(int64_t size_bytes) {
+static inline int64_t goose_vk_buf_create(int64_t size_bytes) {
+    if (!g_dev || size_bytes <= 0) return -1;
     int slot = -1;
     for (int i = 0; i < MAX_BUFS; i++) if (!g_bufs[i].in_use) { slot = i; break; }
     if (slot < 0) return -1;
@@ -491,6 +495,28 @@ int64_t goose_vk_buf_create(int64_t size_bytes) {
         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
         &g_bufs[slot].buf, &g_bufs[slot].mem) != 0) return -1;
     g_bufs[slot].size = (VkDeviceSize)size_bytes;
+    g_bufs[slot].mapped = NULL;
+    g_bufs[slot].in_use = 1;
+    return slot;
+}
+
+static inline int64_t goose_vk_buf_create_host(int64_t size_bytes) {
+    if (!g_dev || size_bytes <= 0) return -1;
+    int slot = -1;
+    for (int i = 0; i < MAX_BUFS; i++) if (!g_bufs[i].in_use) { slot = i; break; }
+    if (slot < 0) return -1;
+    if (create_raw_buf((VkDeviceSize)size_bytes,
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+        &g_bufs[slot].buf, &g_bufs[slot].mem) != 0) return -1;
+    void* ptr = NULL;
+    if (p_vkMapMemory(g_dev, g_bufs[slot].mem, 0, (VkDeviceSize)size_bytes, 0, &ptr) != VK_SUCCESS || !ptr) {
+        p_vkDestroyBuffer(g_dev, g_bufs[slot].buf, NULL);
+        p_vkFreeMemory(g_dev, g_bufs[slot].mem, NULL);
+        return -1;
+    }
+    g_bufs[slot].size = (VkDeviceSize)size_bytes;
+    g_bufs[slot].mapped = ptr;
     g_bufs[slot].in_use = 1;
     return slot;
 }
@@ -498,6 +524,11 @@ int64_t goose_vk_buf_create(int64_t size_bytes) {
 static int64_t transfer_buf(int64_t id, void* host_ptr, int64_t n_bytes, int to_gpu) {
     if (!g_dev || !host_ptr || n_bytes <= 0 || id < 0 || id >= MAX_BUFS || !g_bufs[id].in_use) return -1;
     if ((VkDeviceSize)n_bytes > g_bufs[id].size) return -1;
+    if (g_bufs[id].mapped) {
+        if (to_gpu) memcpy(g_bufs[id].mapped, host_ptr, (size_t)n_bytes);
+        else memcpy(host_ptr, g_bufs[id].mapped, (size_t)n_bytes);
+        return 0;
+    }
     VkBuffer stg_b; VkDeviceMemory stg_m;
     if (create_raw_buf((VkDeviceSize)n_bytes,
         to_gpu ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : VK_BUFFER_USAGE_TRANSFER_DST_BIT,
@@ -549,6 +580,14 @@ static inline int64_t goose_vk_upload_f32(int64_t id, sl_f32 data) {
 }
 
 static inline int64_t goose_vk_download_f32(int64_t id, sl_f32 data) {
+    return transfer_buf(id, (void*)data.data, data.len * 4, 0);
+}
+
+static inline int64_t goose_vk_upload_u32(int64_t id, sl_u32 data) {
+    return transfer_buf(id, (void*)data.data, data.len * 4, 1);
+}
+
+static inline int64_t goose_vk_download_u32(int64_t id, sl_u32 data) {
     return transfer_buf(id, (void*)data.data, data.len * 4, 0);
 }
 
@@ -715,6 +754,56 @@ double goose_vk_dispatch_timed(int64_t pipe_id, int64_t gx, int64_t gy, int64_t 
     return (double)dt;
 }
 
+static inline int64_t goose_vk_cmd_begin(void) {
+    if (!g_dev) return -1;
+    if (p_vkResetCommandBuffer(g_cmd, 0) != VK_SUCCESS) return -1;
+    VkCommandBufferBeginInfo bi = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+    };
+    return (p_vkBeginCommandBuffer(g_cmd, &bi) == VK_SUCCESS) ? 0 : -1;
+}
+
+static inline int64_t goose_vk_cmd_dispatch(int64_t pipe_id, int64_t gx, int64_t gy, int64_t gz) {
+    if (!g_dev || pipe_id < 0 || pipe_id >= MAX_PIPES || !g_pipes[pipe_id].in_use) return -1;
+    if (gx <= 0 || gy <= 0 || gz <= 0) return -1;
+    PipeSlot* p = &g_pipes[pipe_id];
+    p_vkCmdBindPipeline(g_cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p->pipe);
+    VkDescriptorSet sets[2] = { p->ds_ro, p->ds_rw };
+    p_vkCmdBindDescriptorSets(g_cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p->layout, 0, 2, sets, 0, NULL);
+    p_vkCmdDispatch(g_cmd, (uint32_t)gx, (uint32_t)gy, (uint32_t)gz);
+    return 0;
+}
+
+static inline void goose_vk_cmd_barrier(void) {
+    if (!g_dev) return;
+    VkMemoryBarrier bar = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+        .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+    };
+    p_vkCmdPipelineBarrier(g_cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &bar, 0, NULL, 0, NULL);
+}
+
+static inline double goose_vk_cmd_submit_timed(void) {
+    if (!g_dev) return -1.0;
+    // Ensure device shader writes are visible to host-mapped coherent buffers.
+    VkMemoryBarrier hbar = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+        .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_HOST_READ_BIT,
+    };
+    p_vkCmdPipelineBarrier(g_cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &hbar, 0, NULL, 0, NULL);
+    if (p_vkEndCommandBuffer(g_cmd) != VK_SUCCESS) return -1.0;
+    VkSubmitInfo si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &g_cmd };
+    uint64_t t0 = vk_now_ns();
+    if (p_vkQueueSubmit(g_queue, 1, &si, VK_NULL_HANDLE) != VK_SUCCESS) return -1.0;
+    if (p_vkQueueWaitIdle(g_queue) != VK_SUCCESS) return -1.0;
+    return (double)(vk_now_ns() - t0);
+}
+
 void goose_vk_shutdown(void) {
     if (!g_dev) return;
     p_vkQueueWaitIdle(g_queue);
@@ -729,6 +818,7 @@ void goose_vk_shutdown(void) {
     }
     for (int i = 0; i < MAX_BUFS; i++) {
         if (g_bufs[i].in_use) {
+            if (g_bufs[i].mapped) { p_vkUnmapMemory(g_dev, g_bufs[i].mem); g_bufs[i].mapped = NULL; }
             p_vkDestroyBuffer(g_dev, g_bufs[i].buf, NULL);
             p_vkFreeMemory(g_dev, g_bufs[i].mem, NULL);
             g_bufs[i].in_use = 0;
