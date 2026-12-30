@@ -53,9 +53,28 @@ clang -std=c11 -O3 -march=native -pthread \
     "$SOTA_DIR/parasail/build/libparasail.a" -lm \
     -o "$BIN_DIR/sota_parasail"
 
+# 4. Libxc 7.3 (Official DFT exchange-correlation library: XC_GGA_X_PBE + XC_GGA_C_PBE)
+if [ ! -d "$SOTA_DIR/libxc" ]; then
+    git clone --depth 1 https://gitlab.com/libxc/libxc.git "$SOTA_DIR/libxc" < /dev/null
+fi
+if [ ! -f "$SOTA_DIR/libxc/build/libxc.a" ]; then
+    cmake -S "$SOTA_DIR/libxc" -B "$SOTA_DIR/libxc/build" \
+        -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+        -DCMAKE_C_COMPILER=clang -DCMAKE_C_FLAGS="-O3 -march=native" \
+        -DXC_ENABLE_FORTRAN=OFF -DXC_MAXORDER=1 -DBUILD_TESTING=OFF < /dev/null
+    cmake --build "$SOTA_DIR/libxc/build" -j4 < /dev/null
+fi
+clang -std=c11 -O3 -march=native -pthread \
+    -I"$SOTA_DIR/libxc/src/core" -I"$SOTA_DIR/libxc/src/generated" \
+    -I"$SOTA_DIR/libxc/build/src/core" \
+    "$ROOT/bench/sota/libxc_bench.c" \
+    "$SOTA_DIR/libxc/build/libxc.a" -lm \
+    -o "$BIN_DIR/sota_libxc"
+
 echo "=== 2. Building verified pure-Goose engines ==="
 GOOSE_CC=clang "$ROOT/bin/goose" build --simd native "$ROOT/examples/dna_align/main.goose" -o "$BIN_DIR/goose_dna_align" < /dev/null
 GOOSE_CC=clang "$ROOT/bin/goose" build --simd native "$ROOT/examples/wfa_align/main.goose" -o "$BIN_DIR/goose_wfa_align" < /dev/null
+GOOSE_CC=clang "$ROOT/bin/goose" build --simd native "$ROOT/examples/quantum_chem/main.goose" -o "$BIN_DIR/goose_qchem" < /dev/null
 
 echo "=== 3. Running head-to-head benchmarks (1T and 16T) ==="
 for t in 1 16; do
@@ -65,4 +84,6 @@ for t in 1 16; do
     GOOSE_THREADS=$t "$BIN_DIR/sota_parasail"
     GOOSE_THREADS=$t "$BIN_DIR/goose_wfa_align" --bench
     GOOSE_THREADS=$t "$BIN_DIR/sota_wfa2lib"
+    GOOSE_THREADS=$t "$BIN_DIR/goose_qchem" --bench
+    GOOSE_THREADS=$t "$BIN_DIR/sota_libxc"
 done

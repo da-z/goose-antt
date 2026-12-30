@@ -910,15 +910,6 @@ recursive fn parse_for_stmt(p: Parser&, pool: AstPool&, err: u8[>..]&) -> i64 {
     }
     expect_kw(p, pool, err, "in");
     let first = parse_expr_no_struct(p, pool, err);
-    if is_simd {
-        let body = parse_block(p, pool, err);
-        var node = make_stmt(ST_SIMD_FOR, line);
-        node.sym = var_name;
-        node.a = first;
-        node.b = body;
-        node.flag1 = is_par;
-        return ast_add_stmt(pool, node);
-    }
     var start_expr = NO_ID;
     var end_expr = first;
     var inclusive = false;
@@ -931,6 +922,16 @@ recursive fn parse_for_stmt(p: Parser&, pool: AstPool&, err: u8[>..]&) -> i64 {
         inclusive = true;
     }
     let body = parse_block(p, pool, err);
+    if is_simd {
+        var node = make_stmt(ST_SIMD_FOR, line);
+        node.sym = var_name;
+        node.a = end_expr;
+        node.b = body;
+        node.c = start_expr;
+        node.flag1 = is_par;
+        node.flag2 = inclusive;
+        return ast_add_stmt(pool, node);
+    }
     var node = make_stmt(ST_FOR, line);
     node.sym = var_name;
     node.a = start_expr;

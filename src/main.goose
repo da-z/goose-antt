@@ -6,7 +6,7 @@ import manifest;
 import runner;
 import fuzz;
 
-const USAGE = "usage:\n  goose-antt emit <pkg-dir>\n  goose-antt verify <pkg-dir> [--no-cache] [--core|--no-core]\n  goose-antt audit <pkg-dir>\n  goose-antt fuzz <pkg-dir> [--max-mutants N]\n  goose-antt --help\n";
+const USAGE = "usage:\n  goose-antt emit <pkg-dir>\n  goose-antt verify <pkg-dir> [--no-cache] [--core|--no-core]\n  goose-antt audit <pkg-dir>\n  goose-antt fuzz <pkg-dir> [--max-mutants N] [--strict]\n  goose-antt --help\n";
 
 fn main() {
     let av = args();
@@ -64,12 +64,15 @@ fn main() {
     if cmd == "fuzz" {
         var pkg: u8[>..] = [];
         var max_mutants: i64 = 24;
+        var strict = false;
         var i: i64 = 2;
         while i < av.len {
             let a = av[i];
             if a == "--help" || a == "-h" {
                 write_stdout(USAGE);
                 return;
+            } else if a == "--strict" {
+                strict = true;
             } else if a == "--max-mutants" && i + 1 < av.len {
                 let n, ok = parse_int(av[i + 1]);
                 if ok && n >= 0 { max_mutants = n; }
@@ -92,7 +95,7 @@ fn main() {
             write_stderr("goose-antt: fuzz expects a package directory\n");
             exit(2);
         }
-        if !fuzz_package(pkg, max_mutants, report, err) {
+        if !fuzz_package(pkg, max_mutants, strict, report, err) {
             var msg: u8[>..] = [];
             format(msg, "goose-antt: ", err, "\n");
             write_stderr(msg);

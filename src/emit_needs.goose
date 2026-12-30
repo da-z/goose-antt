@@ -292,10 +292,10 @@ recursive fn collect_callees(
         let st = pool.stmts[id];
         if st.kind == ST_LET || st.kind == ST_EXPR {
             collect_callees(pool, st.a, false, out);
-        } else if st.kind == ST_ASSIGN || st.kind == ST_SIMD_FOR || st.kind == ST_WHILE {
+        } else if st.kind == ST_ASSIGN || st.kind == ST_WHILE {
             collect_callees(pool, st.a, false, out);
             collect_callees(pool, st.b, false, out);
-        } else if st.kind == ST_FOR {
+        } else if st.kind == ST_FOR || st.kind == ST_SIMD_FOR {
             collect_callees(pool, st.a, false, out);
             collect_callees(pool, st.b, false, out);
             collect_callees(pool, st.c, false, out);

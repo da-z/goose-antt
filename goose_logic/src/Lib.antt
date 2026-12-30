@@ -2,4 +2,5 @@ pub mod Words
 pub mod Vectors
 pub mod Slices
 pub mod Floats
+pub mod Proofs
 pub mod Tests

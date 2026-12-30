@@ -4566,9 +4566,9 @@ recursive fn lower_multi_simd_for(
     let func_s = sym_str(pool.arena, ctx.func);
     let _, lanes, _, _, _ = simd_tag_info(sym_str(ctx.arena, ctx.simd_decls[decls_off].tag));
     let loop_st = pool.stmts[loop_stmt_id];
-    if loop_st.a == NO_ID || pool.exprs[loop_st.a].kind != EX_INT || pool.exprs[loop_st.a].int_val != lanes {
+    if loop_st.c != NO_ID || loop_st.flag2 || loop_st.a == NO_ID || pool.exprs[loop_st.a].kind != EX_INT || pool.exprs[loop_st.a].int_val != lanes {
         err.clear();
-        format(err, "in ", func_s, ": simd for count must match array width ", lanes);
+        format(err, "in ", func_s, ": simd for count must be a plain count matching array width ", lanes);
         return SYM_EMPTY, false;
     }
     let pref_off, pref_len, rhs_off, vok = validate_multi_simd_assigns(
@@ -4670,9 +4670,9 @@ recursive fn lower_simd_for_pattern(
     let func_s = sym_str(pool.arena, ctx.func);
     let out_elem_s, lanes, out_mod, out_sym, _ = simd_tag_info(sym_str(ctx.arena, out_tag));
     let loop_st = pool.stmts[loop_stmt_id];
-    if loop_st.a == NO_ID || pool.exprs[loop_st.a].kind != EX_INT || pool.exprs[loop_st.a].int_val != lanes {
+    if loop_st.c != NO_ID || loop_st.flag2 || loop_st.a == NO_ID || pool.exprs[loop_st.a].kind != EX_INT || pool.exprs[loop_st.a].int_val != lanes {
         err.clear();
-        format(err, "in ", func_s, ": simd for count must match array width ", lanes);
+        format(err, "in ", func_s, ": simd for count must be a plain count matching array width ", lanes);
         return SYM_EMPTY, false;
     }
     if !returns_var(pool, out_var, rest_off, rest_len, tail) {

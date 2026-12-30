@@ -2,7 +2,7 @@
 
 Repository: `da-z/goose-antt`
 Playbook & agent notes: [`docs/RESEARCH_PLAYBOOK.md`](../docs/RESEARCH_PLAYBOOK.md)
-Current status: 24 verified examples, 225 zero-axiom AnTT contracts (`antt-core --kernel proved`), 100% native Goose verifier (`src/`, zero Python), and 19 pure-Goose AVX-512 computational science engines with automated C baselines, Tier 2 upstream SOTA harnesses (`bench/sota/`), and SVG charts (`bench/`).
+Current status: 26 verified examples, 241 zero-axiom AnTT contracts (`antt-core --kernel proved`), 100% native Goose verifier (`src/`, zero Python), shared `GooseLogic.Proofs` binary32 proof library, and 21 pure-Goose AVX-512 computational science engines with automated C baselines, Tier 2 upstream SOTA harnesses (`bench/sota/`: Edlib, Parasail, WFA2-lib, Libxc 7.3), per-example `README.md` guides, and SVG charts (`bench/`).
 
 ## Completed
 
@@ -18,11 +18,11 @@ Current status: 24 verified examples, 225 zero-axiom AnTT contracts (`antt-core 
   - `examples/zlib/` (10 contracts, 0 externs)
 - [x] **Agent skills (`skills/goose/`, `skills/antt/`)** — Distilled the upstream `aardappel/goose` documentation into `skills/goose/` and brought in the official Apache-2.0 AnTT proof-authoring skill from `anthropics/rattle` into `skills/antt/`.
 - [x] **Spec bug-finder & mutation fuzzer (`src/fuzz.goose`, `goose-antt fuzz`, `audit`)** — Added static spec linting (unconstrained parameters, bare `IsFinite result`, hot-loop call-site coupling), 4,096-sample IEEE 754 boundary fuzzing, and AnTT mutation fuzzing (`64/64` mutants killed, `0` survived across `rad_transfer`, `ct_recon`, `fusion_pic`, `phylo_like`).
-- [x] **Benchmark & Pareto-frontier tracker (`bench/`)** — Built `bench/main.goose` and git-tracked `bench/results.csv` to measure 1T/MT medians and accuracy metrics across all nineteen computational science engines and check whether code changes advance (`DOMINATES`/`PARETO`), match (`PARITY`), or regress against the Pareto frontier.
+- [x] **Benchmark & Pareto-frontier tracker (`bench/`)** — Built `bench/main.goose` and git-tracked `bench/results.csv` to measure 1T/MT medians and accuracy metrics across all twenty-one computational science engines and check whether code changes advance (`DOMINATES`/`PARETO`), match (`PARITY`), or regress against the Pareto frontier.
 
 ### Pure-Goose AVX-512 computational science engines
 
-All nineteen engines use unmodified upstream Goose (`0` externs, `0` AnTT axioms), `checkfree fn` hot kernels, and `simd for` + `par for` parallelism. Peak benchmarks below are on an AMD Ryzen 7 9800X3D (8 cores / 16 threads, `GOOSE_CC=clang goose build --simd native`).
+All twenty-one engines use unmodified upstream Goose (`0` externs, `0` AnTT axioms), `checkfree fn` hot kernels, and `simd for` + `par for` parallelism. Peak benchmarks below are on an AMD Ryzen 7 9800X3D (8 cores / 16 threads, `GOOSE_CC=clang goose build --simd native`).
 
 - [x] **`examples/dna_align/` (13 contracts)** — 64-lane `u8[64]` 7-instruction 8-row-blocked Smith-Waterman with verified `i16[32]` overflow fallback (`953–1,102 GCUPS` 16T) and fused 2-stream `u64[8]` Myers bit-parallel edit distance with MSB sign-bit mask selection (`2,147–2,668 GCUPS` 16T).
 - [x] **`examples/hodgkin_huxley/` (14 contracts)** — Monic shared-denominator Triple-Padé Rush-Larsen Hodgkin-Huxley with 2-pack interleaved Montgomery batch inversion and verified unclamped `[0, 1]` gating (`11.65–13.24 B neuron-steps/s` 16T).
@@ -43,8 +43,11 @@ All nineteen engines use unmodified upstream Goose (`0` externs, `0` AnTT axioms
 - [x] **`examples/battery_spme/` (8 contracts)** — Grid-scale Li-ion storage: `checkfree` 16-shell register-resident spherical Fickian diffusion + Butler–Volmer SPMe (`19.50 G/s` 1T, `225.72 G shell-steps/s` 16T, `1.57x` vs C, `li_err = 4e-7`, `ref_max_err = 4.7e-6`).
 - [x] **`examples/seismic_fdtd/` (8 contracts)** — Earthquake early warning: `checkfree` 16-wide AVX-512 3D Virieux staggered-grid elastic wave propagation (`0.26 G/s` 1T, `2.23 G cell-steps/s` 16T, `0.82x` vs persistent-barrier C, exact `eq_err = 0.0000000`, `ke = 1.34`).
 - [x] **`examples/cardiac_mono/` (8 contracts)** — Cardiac arrhythmia & defibrillation: `checkfree` 32-voxel 2-way Montgomery 3D anisotropic Aliev–Panfilov monodomain electrophysiology (`1.38 G/s` 1T, `13.13 G vox-steps/s` 16T, `0.63x` vs persistent-barrier C, exact `rest_err = 0.0000000`, `u_sum = 54315.5`).
+- [x] **`examples/wildfire_spread/` (8 contracts)** — Wildfire spread & smoke plume forecasting: `checkfree` `simd for x in 1..nx-1` 2D Rothermel surface fire + upwind advection-diffusion smoke transport (`1.33 G/s` 1T, `7.94 G cell-steps/s` 16T, `1.26x` vs pre-warmed barrier C, exact `eq_err = 0.0000000`, `smoke = 4884.8`).
+- [x] **`examples/epi_seir/` (8 contracts)** — Epidemic metapopulation forecasting: register-resident `checkfree` `simd for` 65,536-scenario × 365-day SEIR ensemble with Padé(1,1) monotone probabilities (`2.91 G/s` 1T, `42.43 G reg-days/s` 16T, `1.04x` vs pre-warmed barrier AVX-512 C on both 1T and 16T, exact `dfe_err = 0.0000000`, `pop_err = 5.1e-6`).
+- [x] **Shared `GooseLogic.Proofs` binary32 helper library (`goose_logic/src/Proofs.antt`)** — Deduplicates `F32InRange`, `fl_int`/`fl_div2..512`, `in_range32`, `f32_{add,sub,mul,div}_bound`, `sq_bound`, `nonneg_mul_bound`, `sym_mul_sym`, and `f32_mul_unit` across example `proofs/Lib.antt` files (`44` declarations admitted, `0` axioms, `0` holes).
+- [x] **Enhanced `goose-antt fuzz --strict` & parser range support** — Added constant-perturbation mutants (`1.0 -> 2.0`, `0.5 -> 0.25`), `--strict` non-zero exit on surviving mutants, and `simd for x in lo..hi` parsing in `src/parser.goose`.
 
 ## Backlog (Whitepaper-Driven Humanitarian Impact)
 
 - [ ] **Non-vacuity spec witnesses in `goose-antt`** — Optional/built-in concrete witness check per contract so `requires-antt` is mechanically proved satisfiable alongside every `ensures-antt` proof.
-- [ ] **Shared `GooseLogic.Proofs` binary32 helper library** — Deduplicate `fl_nat32`/`in_range32`/`f32_add_bound` across example `proofs/Lib.antt` files.

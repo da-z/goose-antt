@@ -49,6 +49,8 @@ fn display_name(name: const u8[:]) -> const u8[:] {
     if name == "battery_spme" { return "Li-ion battery SPMe"; }
     if name == "seismic_fdtd" { return "3D seismic elastic FDTD"; }
     if name == "cardiac_mono" { return "3D cardiac monodomain"; }
+    if name == "wildfire_spread" { return "2D Rothermel wildfire"; }
+    if name == "epi_seir" { return "Epidemic SEIR ensemble"; }
     return name;
 }
 

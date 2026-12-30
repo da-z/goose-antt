@@ -348,6 +348,30 @@ fn collect_mutants_in_fn(
             });
             i += 3; continue;
         }
+        // Numeric constant perturbation mutants (bounded by non-ident/non-dot chars)
+        let left_ok = i == 0 || (!is_ident_byte(src[i - 1]) && src[i - 1] != '.');
+        if left_ok && match_at(src, i, "1.0") {
+            let r_ok = i + 3 >= hi || (!is_ident_byte(src[i + 3]) && src[i + 3] != '.' && src[i + 3] != ';');
+            if r_ok {
+                sites.push(MutantSite {
+                    file_rel: sym_add(arena, file_rel), func_name: sym_add(arena, func_name),
+                    line_no: line, byte_off: i, old_len: 3,
+                    desc: sym_add(arena, "`1.0` -> `2.0`"), replacement: sym_add(arena, "2.0"),
+                });
+                i += 3; continue;
+            }
+        }
+        if left_ok && match_at(src, i, "0.5") {
+            let r_ok = i + 3 >= hi || (!is_ident_byte(src[i + 3]) && src[i + 3] != '.' && src[i + 3] != ';');
+            if r_ok {
+                sites.push(MutantSite {
+                    file_rel: sym_add(arena, file_rel), func_name: sym_add(arena, func_name),
+                    line_no: line, byte_off: i, old_len: 3,
+                    desc: sym_add(arena, "`0.5` -> `0.25`"), replacement: sym_add(arena, "0.25"),
+                });
+                i += 3; continue;
+            }
+        }
         i += 1;
     }
 }
@@ -526,6 +550,7 @@ fn run_boundary_fuzzer(
 fn fuzz_package(
     raw_pkg: const u8[:],
     max_mutants: i64,
+    strict: bool,
     report: u8[>..]&,
     err: u8[>..]&,
 ) -> bool {
@@ -667,5 +692,9 @@ fn fuzz_package(
 
     format(report, "mutation fuzzing: ", killed, "/", n_run, " killed, ", survived, " survived (of ", sites.len, " sites)\n");
     format(report, survived_log);
+    if strict && survived > 0 {
+        format(err, "strict fuzz failed: ", survived, " mutant(s) survived\n", report);
+        return false;
+    }
     return true;
 }
