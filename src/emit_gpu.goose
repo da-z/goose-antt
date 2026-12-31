@@ -935,7 +935,7 @@ fn emit_gpu_kernel_shader(
         format(msl_src, "}\n");
         format(msl_src, "template<typename T> static inline T subgroupAdd(T x) { return simd_sum(x); }\n");
         format(msl_src, "template<typename T> static inline T subgroupMax(T x) { return simd_max(x); }\n");
-        format(msl_src, "static inline void subgroupBarrier() { simdgroup_barrier(mem_flags::mem_none); }\n");
+        format(msl_src, "static inline void subgroupBarrier() { simdgroup_barrier(mem_flags::mem_threadgroup); }\n");
         format(msl_src, "static inline void barrier() { threadgroup_barrier(mem_flags::mem_threadgroup); }\n");
         format(msl_src, "static inline void memoryBarrierBuffer() { threadgroup_barrier(mem_flags::mem_device); }\n");
         format(msl_src, "constexpr constant int gl_ScopeSubgroup = 0;\n");
