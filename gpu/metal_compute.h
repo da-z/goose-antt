@@ -538,7 +538,47 @@ static inline double goose_vk_dispatch_timed(int64_t pipe_id, int64_t gx, int64_
     return dt;
 }
 
+static MtlCmdList g_mtl_dma_cmds[2];
+
+static inline int64_t goose_vk_dma_has_queue(void) {
+    return 0;
+}
+
+static inline int64_t goose_vk_dma_begin(int64_t slot) {
+    if (!g_mtl_queue || slot < 0 || slot > 1) return -1;
+    g_mtl_dma_cmds[slot].len = 0;
+    return 0;
+}
+
+static inline int64_t goose_vk_dma_copy(int64_t slot, int64_t src_id, int64_t src_off, int64_t dst_id, int64_t dst_off, int64_t size_bytes) {
+    if (!g_mtl_queue || slot < 0 || slot > 1 || size_bytes <= 0 || src_off < 0 || dst_off < 0) return -1;
+    if (src_id < 0 || src_id >= MTL_MAX_BUFS || !g_mtl_bufs[src_id].in_use) return -1;
+    if (dst_id < 0 || dst_id >= MTL_MAX_BUFS || !g_mtl_bufs[dst_id].in_use) return -1;
+    if ((size_t)(src_off + size_bytes) > g_mtl_bufs[src_id].size) return -1;
+    if ((size_t)(dst_off + size_bytes) > g_mtl_bufs[dst_id].size) return -1;
+    MtlCmdOp op = { 2, (int)src_id, (uint32_t)dst_id, 0, 0, (size_t)src_off, (size_t)dst_off, (size_t)size_bytes };
+    return mtl_cmd_push(&g_mtl_dma_cmds[slot], op);
+}
+
+static inline int64_t goose_vk_dma_submit_signal(int64_t slot) {
+    if (!g_mtl_queue || slot < 0 || slot > 1) return -1;
+    if (g_mtl_dma_cmds[slot].len == 0) return 0;
+    void* pool = p_objc_autoreleasePoolPush();
+    mtl_id cb = mtl_encode_and_commit(g_mtl_dma_cmds[slot].ops, g_mtl_dma_cmds[slot].len);
+    p_objc_autoreleasePoolPop(pool);
+    return cb ? 0 : -1;
+}
+
+static inline int64_t goose_vk_cmd_submit_wait_dma(int64_t slot) {
+    (void)slot;
+    return goose_vk_cmd_submit_async();
+}
+
 static inline void goose_vk_shutdown(void) {
+    for (int i = 0; i < 2; i++) {
+        if (g_mtl_dma_cmds[i].ops) { free(g_mtl_dma_cmds[i].ops); g_mtl_dma_cmds[i].ops = NULL; }
+        g_mtl_dma_cmds[i].len = g_mtl_dma_cmds[i].cap = 0;
+    }
     if (g_mtl_async_cb) {
         mtl_msg0_v(g_mtl_async_cb, "waitUntilCompleted");
         mtl_msg0_v(g_mtl_async_cb, "release");
