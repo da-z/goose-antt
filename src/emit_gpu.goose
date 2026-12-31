@@ -397,6 +397,14 @@ recursive fn emit_glsl_expr(
             format(out, ").y");
             return true;
         }
+        if cname == "gpu_pack_f16" && e.list_len == 2 {
+            format(out, "packHalf2x16(vec2(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 1], false, uint_vars, out, err) { return false; }
+            format(out, "))");
+            return true;
+        }
         if cname == "coop_init_a" && e.list_len == 0 {
             format(out, "coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseA>(float16_t(0.0))");
             return true;
@@ -920,6 +928,7 @@ fn emit_gpu_kernel_shader(
         format(msl_src, "static inline float uintBitsToFloat(uint u) { return as_type<float>(u); }\n");
         format(msl_src, "static inline uint floatBitsToUint(float f) { return as_type<uint>(f); }\n");
         format(msl_src, "static inline float2 unpackHalf2x16(uint u) { return float2(as_type<half2>(u)); }\n");
+        format(msl_src, "static inline uint packHalf2x16(float2 v) { return as_type<uint>(half2(v)); }\n");
         format(msl_src, "static inline float inversesqrt(float x) { return rsqrt(x); }\n");
         format(msl_src, "static inline int dotPacked4x8EXT(int a, int b) {\n");
         format(msl_src, "    return int(dot(float4(as_type<char4>(a)), float4(as_type<char4>(b))));\n");
