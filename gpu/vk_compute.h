@@ -948,35 +948,39 @@ static inline int64_t goose_vk_cmd_dispatch(int64_t pipe_id, int64_t gx, int64_t
     return 0;
 }
 
-static inline int64_t goose_vk_cmd_copy_buffer(int64_t src_id, int64_t src_off, int64_t dst_id, int64_t dst_off, int64_t size_bytes) {
+static inline int64_t goose_vk_cmd_copy_buffer_raw(int64_t src_id, int64_t src_off, int64_t dst_id, int64_t dst_off, int64_t size_bytes) {
     if (!g_dev || size_bytes <= 0 || src_off < 0 || dst_off < 0) return -1;
     if (src_id < 0 || src_id >= MAX_BUFS || !g_bufs[src_id].in_use) return -1;
     if (dst_id < 0 || dst_id >= MAX_BUFS || !g_bufs[dst_id].in_use) return -1;
     if ((VkDeviceSize)(src_off + size_bytes) > g_bufs[src_id].size) return -1;
     if ((VkDeviceSize)(dst_off + size_bytes) > g_bufs[dst_id].size) return -1;
-    VkMemoryBarrier b_pre = {
-        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-        .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
-        .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
-    };
-    p_vkCmdPipelineBarrier(g_cmd,
-        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
-        VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &b_pre, 0, NULL, 0, NULL);
     VkBufferCopy cp = {
         .srcOffset = (VkDeviceSize)src_off,
         .dstOffset = (VkDeviceSize)dst_off,
         .size = (VkDeviceSize)size_bytes,
     };
     p_vkCmdCopyBuffer(g_cmd, g_bufs[src_id].buf, g_bufs[dst_id].buf, 1, &cp);
-    VkMemoryBarrier b_post = {
+    return 0;
+}
+
+static inline void goose_vk_cmd_transfer_barrier(void) {
+    if (!g_dev) return;
+    VkMemoryBarrier bar = {
         .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-        .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-        .dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_HOST_READ_BIT,
+        .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_HOST_READ_BIT,
     };
     p_vkCmdPipelineBarrier(g_cmd,
-        VK_PIPELINE_STAGE_TRANSFER_BIT,
-        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &b_post, 0, NULL, 0, NULL);
-    return 0;
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
+        0, 1, &bar, 0, NULL, 0, NULL);
+}
+
+static inline int64_t goose_vk_cmd_copy_buffer(int64_t src_id, int64_t src_off, int64_t dst_id, int64_t dst_off, int64_t size_bytes) {
+    goose_vk_cmd_transfer_barrier();
+    int64_t r = goose_vk_cmd_copy_buffer_raw(src_id, src_off, dst_id, dst_off, size_bytes);
+    if (r == 0) goose_vk_cmd_transfer_barrier();
+    return r;
 }
 
 static inline void goose_vk_cmd_barrier(void) {

@@ -398,6 +398,14 @@ static inline void goose_vk_cmd_barrier(void) {
     (void)mtl_cmd_push(&g_mtl_cmds[g_mtl_slot], (MtlCmdOp){ 1, -1, 0, 0, 0, 0, 0, 0 });
 }
 
+static inline int64_t goose_vk_cmd_copy_buffer_raw(int64_t src_id, int64_t src_off, int64_t dst_id, int64_t dst_off, int64_t size_bytes) {
+    return goose_vk_cmd_copy_buffer(src_id, src_off, dst_id, dst_off, size_bytes);
+}
+
+static inline void goose_vk_cmd_transfer_barrier(void) {
+    goose_vk_cmd_barrier();
+}
+
 static inline int64_t goose_vk_cmd_end(void) {
     return 0;
 }
