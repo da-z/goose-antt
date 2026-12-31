@@ -1,5 +1,8 @@
 # goose-antt
 
+> [!WARNING]
+> **Experimental & moving target:** This project is experimental and under active development. APIs, file layouts, CLI flags, and behavior may change without notice, and it is not intended for production use yet.
+
 **Formal verification bridge and zero-GLSL Vulkan 1.4 GPU shader compiler for [Goose](https://github.com/aardappel/goose) + [AnTT](https://github.com/anthropics/rattle).**
 
 > **Looking for the 51 verified examples, 442 zero-axiom proofs, AVX-512 & RTX 5080 SOTA benchmarks, and SVG charts?**
