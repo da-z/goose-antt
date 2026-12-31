@@ -78,22 +78,28 @@ fn main() {
     }
 
     if cmd == "compile-gpu" {
-        var is_metal = false;
+        var gpu_target: i64 = GPU_TGT_VULKAN;
         var pos_args: i64[>..] = [];
         var ai: i64 = 2;
         while ai < av.len {
             if av[ai] == "--metal" {
-                is_metal = true;
+                gpu_target = GPU_TGT_METAL;
+            } else if av[ai] == "--cuda" {
+                gpu_target = GPU_TGT_CUDA;
+            } else if av[ai] == "--hip" {
+                gpu_target = GPU_TGT_HIP;
             } else if av[ai] == "--target" {
                 if ai + 1 >= av.len {
-                    write_stderr("goose-antt: --target requires a value (vulkan|metal)\n");
+                    write_stderr("goose-antt: --target requires a value (vulkan|metal|cuda|hip)\n");
                     exit(2);
                 }
                 ai += 1;
-                if av[ai] == "metal" { is_metal = true; }
-                else if av[ai] == "vulkan" { is_metal = false; }
+                if av[ai] == "metal" { gpu_target = GPU_TGT_METAL; }
+                else if av[ai] == "cuda" { gpu_target = GPU_TGT_CUDA; }
+                else if av[ai] == "hip" { gpu_target = GPU_TGT_HIP; }
+                else if av[ai] == "vulkan" { gpu_target = GPU_TGT_VULKAN; }
                 else {
-                    write_stderr("goose-antt: unknown --target (expected vulkan or metal)\n");
+                    write_stderr("goose-antt: unknown --target (expected vulkan, metal, cuda, or hip)\n");
                     exit(2);
                 }
             } else {
@@ -102,11 +108,11 @@ fn main() {
             ai += 1;
         }
         if pos_args.len != 2 && pos_args.len != 3 {
-            write_stderr("goose-antt: compile-gpu expects [--target metal|vulkan] <kernels.goose> <out_shaders.goose> [verified-pkg]\n");
+            write_stderr("goose-antt: compile-gpu expects [--target vulkan|metal|cuda] <kernels.goose> <out_shaders.goose> [verified-pkg]\n");
             exit(2);
         }
         let opt_pkg: const u8[:] = if pos_args.len == 3 { av[pos_args[2]] } else { "" };
-        if !compile_gpu_kernels_target(av[pos_args[0]], av[pos_args[1]], opt_pkg, is_metal, report, err) {
+        if !compile_gpu_kernels_target(av[pos_args[0]], av[pos_args[1]], opt_pkg, gpu_target, report, err) {
             var msg: u8[>..] = [];
             format(msg, "goose-antt: ", err, "\n");
             write_stderr(msg);

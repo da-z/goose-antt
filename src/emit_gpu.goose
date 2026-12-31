@@ -98,7 +98,8 @@ recursive fn expr_is_uint(pool: const AstPool&, eid: i64, uint_vars: const Sym[:
     if e.kind == EX_CALL && e.a != NO_ID && pool.exprs[e.a].kind == EX_IDENT {
         let cname = sym_str(pool.arena, pool.exprs[e.a].sym);
         return cname == "gpu_wg_x" || cname == "gpu_wg_y" || cname == "gpu_wg_z"
-            || cname == "gpu_lx" || cname == "gpu_ly" || cname == "gpu_gid_x" || cname == "gpu_gid_y";
+            || cname == "gpu_lx" || cname == "gpu_ly" || cname == "gpu_gid_x" || cname == "gpu_gid_y"
+            || cname == "gpu_e2m1x2" || cname == "gpu_hfma2" || cname == "gpu_pack_f16";
     }
     if e.kind == EX_BINARY {
         let op = sym_str(pool.arena, e.sym);
@@ -403,6 +404,28 @@ recursive fn emit_glsl_expr(
             format(out, ", ");
             if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 1], false, uint_vars, out, err) { return false; }
             format(out, "))");
+            return true;
+        }
+        if cname == "gpu_e2m1x2" && e.list_len == 1 {
+            format(out, "goose_e2m1x2(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], true, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
+        if cname == "gpu_hfma2" && e.list_len == 3 {
+            format(out, "goose_hfma2(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], true, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 1], true, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 2], true, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
+        if cname == "gpu_h2sum" && e.list_len == 1 {
+            format(out, "goose_h2sum(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], true, uint_vars, out, err) { return false; }
+            format(out, ")");
             return true;
         }
         if cname == "coop_init_a" && e.list_len == 0 {
@@ -821,11 +844,31 @@ fn emit_glsl_fn(pool: const AstPool&, fd: const FnDecl&, out: u8[>..]&, err: u8[
     return true;
 }
 
+const GPU_TGT_VULKAN: i64 = 0;
+const GPU_TGT_METAL:  i64 = 1;
+const GPU_TGT_CUDA:   i64 = 2;
+const GPU_TGT_HIP:    i64 = 3;
+
+fn emit_cuda_helpers(helpers_glsl: const u8[:], out: u8[>..]&) {
+    var i: i64 = 0;
+    while i < helpers_glsl.len {
+        var line_end = i;
+        while line_end < helpers_glsl.len && helpers_glsl[line_end] != 10 { line_end += 1; }
+        let ln = helpers_glsl[i..line_end];
+        let is_fn_hdr = starts_with(ln, "float ") || starts_with(ln, "uint ") || starts_with(ln, "int ")
+            || starts_with(ln, "bool ") || starts_with(ln, "vec4 ") || starts_with(ln, "uvec4 ")
+            || starts_with(ln, "float16_t ");
+        if is_fn_hdr { format(out, "__device__ static __forceinline__ "); }
+        format(out, ln, "\n");
+        i = if line_end < helpers_glsl.len { line_end + 1 } else { line_end };
+    }
+}
+
 fn emit_gpu_kernel_shader(
     pool: const AstPool&,
     fd: const FnDecl&,
     helpers_glsl: const u8[:],
-    is_metal: bool,
+    target: i64,
     out: u8[>..]&,
     err: u8[>..]&,
 ) -> bool {
@@ -874,8 +917,10 @@ fn emit_gpu_kernel_shader(
                     format(err, "compile-gpu: unsupported shared array elem type in ", fname);
                     return false;
                 }
-                if is_metal {
+                if target == GPU_TGT_METAL {
                     format(shared_decls, "    threadgroup ", ety, " ", vname, "[", t.length, "];\n");
+                } else if target == GPU_TGT_CUDA || target == GPU_TGT_HIP {
+                    format(shared_decls, "    __shared__ ", ety, " ", vname, "[", t.length, "];\n");
                 } else {
                     format(shared_decls, "shared ", ety, " ", vname, "[", t.length, "];\n");
                 }
@@ -912,7 +957,7 @@ fn emit_gpu_kernel_shader(
     let uses_dp4a = find(body_glsl, "dotPacked4x8EXT(") >= 0;
     let uses_coop_mat = param_has_f16 || uses_dp4a || find(shared_decls, "float16_t") >= 0 || find(body_glsl, "coopmat<") >= 0 || find(body_glsl, "coopmat8_") >= 0 || find(body_glsl, "float16_t") >= 0 || find(body_glsl, "subgroupBarrier(") >= 0 || find(body_glsl, "subgroupAdd(") >= 0 || find(body_glsl, "subgroupMax(") >= 0;
 
-    if is_metal {
+    if target == GPU_TGT_METAL {
         if find(body_glsl, ".length()") >= 0 {
             format(err, "compile-gpu: --target metal does not support slice `.len` on device buffers in ", fname, " (pass length in a cfg u32 buffer)");
             return false;
@@ -1076,6 +1121,266 @@ fn emit_gpu_kernel_shader(
         }
         format(msl_src, body_glsl, "}\n");
         format(out, "let SHADER_", upper, ": const u8[:] = \"\"\"\n", msl_src, "\"\"\";\n\n");
+        return true;
+    }
+
+    if target == GPU_TGT_HIP {
+        if find(body_glsl, "coopmat<") >= 0 || find(body_glsl, "coopMatLoad(") >= 0 {
+            format(out, "// Skipped Vulkan-only CoopMat kernel ", fname, " on ROCm/HIP\n");
+            format(out, "const SHADER_", upper, "_HIP: u8[1] = [0];\n\n");
+            return true;
+        }
+        if find(body_glsl, ".length()") >= 0 {
+            format(err, "compile-gpu: --target hip does not support slice `.len` on device buffers in ", fname);
+            return false;
+        }
+        var hip_src: u8[>..] = [];
+        format(hip_src, "// WG: ", wg_x, " ", wg_y, " ", wg_z, "\n");
+        format(hip_src, "using uint = unsigned int;\n");
+        format(hip_src, "using float16_t = _Float16;\n");
+        format(hip_src, "struct uvec4 { uint x, y, z, w; __device__ __forceinline__ uvec4() {} __device__ __forceinline__ uvec4(uint a, uint b, uint c, uint d) : x(a), y(b), z(c), w(d) {} };\n");
+        format(hip_src, "struct vec2 { float x, y; __device__ __forceinline__ vec2() {} __device__ __forceinline__ vec2(float a, float b) : x(a), y(b) {} };\n");
+        format(hip_src, "struct vec4 { float x, y, z, w; __device__ __forceinline__ vec4() {} __device__ __forceinline__ explicit vec4(float v) : x(v), y(v), z(v), w(v) {} __device__ __forceinline__ vec4(float a, float b, float c, float d) : x(a), y(b), z(c), w(d) {} __device__ __forceinline__ vec4 operator+(vec4 o) const { return vec4(x+o.x,y+o.y,z+o.z,w+o.w); } __device__ __forceinline__ vec4 operator-(vec4 o) const { return vec4(x-o.x,y-o.y,z-o.z,w-o.w); } __device__ __forceinline__ vec4 operator*(vec4 o) const { return vec4(x*o.x,y*o.y,z*o.z,w*o.w); } __device__ __forceinline__ vec4 operator/(vec4 o) const { return vec4(x/o.x,y/o.y,z/o.z,w/o.w); } __device__ __forceinline__ vec4 operator*(float s) const { return vec4(x*s,y*s,z*s,w*s); } };\n");
+        format(hip_src, "__device__ static __forceinline__ float dot(vec4 a, vec4 b) { return a.x*b.x + a.y*b.y + a.z*b.z + a.w*b.w; }\n");
+        format(hip_src, "__device__ static __forceinline__ vec4 fma(vec4 a, vec4 b, vec4 c) { return vec4(fmaf(a.x,b.x,c.x), fmaf(a.y,b.y,c.y), fmaf(a.z,b.z,c.z), fmaf(a.w,b.w,c.w)); }\n");
+        format(hip_src, "__device__ static __forceinline__ float uintBitsToFloat(uint u) { float f; __builtin_memcpy(&f, &u, 4); return f; }\n");
+        format(hip_src, "__device__ static __forceinline__ uint floatBitsToUint(float f) { uint u; __builtin_memcpy(&u, &f, 4); return u; }\n");
+        format(hip_src, "__device__ static __forceinline__ vec2 unpackHalf2x16(uint u) { unsigned short l=(unsigned short)(u&0xffffu), h=(unsigned short)(u>>16); _Float16 a,b; __builtin_memcpy(&a,&l,2); __builtin_memcpy(&b,&h,2); return vec2((float)a,(float)b); }\n");
+        format(hip_src, "__device__ static __forceinline__ uint packHalf2x16(vec2 v) { _Float16 a=(_Float16)v.x, b=(_Float16)v.y; unsigned short l,h; __builtin_memcpy(&l,&a,2); __builtin_memcpy(&h,&b,2); return (uint)l | ((uint)h << 16); }\n");
+        format(hip_src, "__device__ static __forceinline__ float inversesqrt(float x) { return rsqrtf(x); }\n");
+        format(hip_src, "__device__ static __forceinline__ int dotPacked4x8EXT(int a, int b) {\n");
+        format(hip_src, "#if defined(__GFX9__) || defined(__GFX10__) || defined(__GFX11__) || defined(__GFX12__)\n");
+        format(hip_src, "    return __builtin_amdgcn_sdot4(a, b, 0, false);\n");
+        format(hip_src, "#else\n");
+        format(hip_src, "    return (int)(signed char)(a)*(int)(signed char)(b) + (int)(signed char)(a>>8)*(int)(signed char)(b>>8) + (int)(signed char)(a>>16)*(int)(signed char)(b>>16) + (int)(signed char)(a>>24)*(int)(signed char)(b>>24);\n");
+        format(hip_src, "#endif\n");
+        format(hip_src, "}\n");
+        format(hip_src, "__device__ static __forceinline__ float subgroupAdd(float x) { if (warpSize == 64) x += __shfl_xor(x, 32); x += __shfl_xor(x, 16); x += __shfl_xor(x, 8); x += __shfl_xor(x, 4); x += __shfl_xor(x, 2); x += __shfl_xor(x, 1); return x; }\n");
+        format(hip_src, "__device__ static __forceinline__ float subgroupMax(float x) { if (warpSize == 64) x = fmaxf(x, __shfl_xor(x, 32)); x = fmaxf(x, __shfl_xor(x, 16)); x = fmaxf(x, __shfl_xor(x, 8)); x = fmaxf(x, __shfl_xor(x, 4)); x = fmaxf(x, __shfl_xor(x, 2)); x = fmaxf(x, __shfl_xor(x, 1)); return x; }\n");
+        format(hip_src, "__device__ static __forceinline__ void subgroupBarrier() { __builtin_amdgcn_wave_barrier(); }\n");
+        format(hip_src, "__device__ static __forceinline__ void barrier() { __syncthreads(); }\n");
+        format(hip_src, "__device__ static __forceinline__ void memoryBarrierBuffer() { __threadfence(); }\n\n");
+        if helpers_glsl.len > 0 {
+            emit_cuda_helpers(helpers_glsl, hip_src);
+            format(hip_src, "\n");
+        }
+        let wg_tot = wg_x * wg_y * wg_z;
+        format(hip_src, "extern \"C\" __global__ void __launch_bounds__(", wg_tot, ") goose_main(\n");
+        var p_emitted: i64 = 0;
+        for pass_rw in 0..2 {
+            for pi in 0..fd.params_len {
+                let p = pool.params[fd.params_off + pi];
+                let pname = sym_str(pool.arena, p.name);
+                let t = pool.types[p.ty];
+                if (pass_rw == 0 && !t.is_const) || (pass_rw == 1 && t.is_const) { continue; }
+                let ety, _ = glsl_scalar_type(pool, t.inner);
+                if p_emitted > 0 { format(hip_src, ",\n"); }
+                if t.is_const {
+                    format(hip_src, "    const ", ety, "* __restrict__ ", pname);
+                } else {
+                    format(hip_src, "    ", ety, "* __restrict__ ", pname);
+                }
+                p_emitted += 1;
+            }
+        }
+        format(hip_src, "\n) {\n");
+        format(hip_src, "    const struct { uint x, y, z; } gl_WorkGroupID = { blockIdx.x, blockIdx.y, blockIdx.z };\n");
+        format(hip_src, "    const struct { uint x, y, z; } gl_LocalInvocationID = { threadIdx.x, threadIdx.y, threadIdx.z };\n");
+        format(hip_src, "    const struct { uint x, y, z; } gl_GlobalInvocationID = { blockIdx.x * ", wg_x, "u + threadIdx.x, blockIdx.y * ", wg_y, "u + threadIdx.y, blockIdx.z * ", wg_z, "u + threadIdx.z };\n");
+        format(hip_src, "    (void)gl_WorkGroupID; (void)gl_LocalInvocationID; (void)gl_GlobalInvocationID;\n");
+        if shared_decls.len > 0 {
+            format(hip_src, shared_decls);
+        }
+        format(hip_src, body_glsl, "}\n");
+        hip_src.push(0);
+
+        format(out, "// Compiled to zero-header ROCm/HIP C (", hip_src.len, " bytes, HIPRTC-ready)\n");
+        format(out, "const SHADER_", upper, "_HIP: u8[", hip_src.len, "] = [\n");
+        for bi in 0..hip_src.len {
+            if bi % 16 == 0 { format(out, "    "); }
+            format(out, hip_src[bi] as i64);
+            if bi + 1 < hip_src.len { format(out, ","); }
+            if bi % 16 == 15 || bi + 1 == hip_src.len { format(out, "\n"); }
+            else { format(out, " "); }
+        }
+        format(out, "];\n\n");
+        return true;
+    }
+
+    if target == GPU_TGT_CUDA {
+        if find(body_glsl, ".length()") >= 0 {
+            format(err, "compile-gpu: --target cuda does not support slice `.len` on device buffers in ", fname, " (pass length in a cfg u32 buffer)");
+            return false;
+        }
+        let cu_uses_wmma = find(body_glsl, "coopmat<") >= 0 || find(body_glsl, "coopmat8_") >= 0 || find(body_glsl, "coopMatLoad(") >= 0;
+        var cu_src: u8[>..] = [];
+        format(cu_src, "#include <cuda_fp16.h>\n");
+        if cu_uses_wmma {
+            format(cu_src, "#include <mma.h>\n");
+            format(cu_src, "constexpr int gl_ScopeSubgroup = 0;\n");
+            format(cu_src, "constexpr int gl_MatrixUseA = 0;\n");
+            format(cu_src, "constexpr int gl_MatrixUseB = 1;\n");
+            format(cu_src, "constexpr int gl_MatrixUseAccumulator = 2;\n");
+            format(cu_src, "constexpr int gl_CooperativeMatrixLayoutRowMajor = 0;\n");
+            format(cu_src, "constexpr int gl_CooperativeMatrixLayoutColumnMajor = 1;\n");
+            format(cu_src, "template<typename T, int Scope, int M, int N, int Use> struct coopmat;\n");
+            format(cu_src, "template<> struct coopmat<__half, 0, 16, 16, 0> {\n");
+            format(cu_src, "    nvcuda::wmma::fragment<nvcuda::wmma::matrix_a, 16, 16, 16, __half, nvcuda::wmma::row_major> f;\n");
+            format(cu_src, "    __device__ __forceinline__ coopmat() {}\n");
+            format(cu_src, "    __device__ __forceinline__ explicit coopmat(__half v) { nvcuda::wmma::fill_fragment(f, v); }\n");
+            format(cu_src, "};\n");
+            format(cu_src, "template<> struct coopmat<__half, 0, 16, 16, 1> {\n");
+            format(cu_src, "    nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, 16, 16, 16, __half, nvcuda::wmma::col_major> f_col;\n");
+            format(cu_src, "    nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, 16, 16, 16, __half, nvcuda::wmma::row_major> f_row;\n");
+            format(cu_src, "    int is_col;\n");
+            format(cu_src, "    __device__ __forceinline__ coopmat() : is_col(1) {}\n");
+            format(cu_src, "    __device__ __forceinline__ explicit coopmat(__half v) : is_col(1) { nvcuda::wmma::fill_fragment(f_col, v); }\n");
+            format(cu_src, "};\n");
+            format(cu_src, "template<> struct coopmat<float, 0, 16, 16, 2> {\n");
+            format(cu_src, "    nvcuda::wmma::fragment<nvcuda::wmma::accumulator, 16, 16, 16, float> f;\n");
+            format(cu_src, "    __device__ __forceinline__ coopmat() {}\n");
+            format(cu_src, "    __device__ __forceinline__ explicit coopmat(float v) { nvcuda::wmma::fill_fragment(f, v); }\n");
+            format(cu_src, "};\n");
+            format(cu_src, "using coopmat8_a = coopmat<__half, 0, 16, 16, 0>;\n");
+            format(cu_src, "using coopmat8_c = coopmat<float, 0, 16, 16, 2>;\n");
+            format(cu_src, "__device__ static __forceinline__ void coopMatLoad(coopmat<__half, 0, 16, 16, 0>& a, const __half* ptr, unsigned int off, unsigned int stride, int) { nvcuda::wmma::load_matrix_sync(a.f, ptr + off, stride); }\n");
+            format(cu_src, "__device__ static __forceinline__ void coopMatLoad(coopmat<__half, 0, 16, 16, 1>& b, const __half* ptr, unsigned int off, unsigned int stride, int layout) { if (layout == 1) { b.is_col = 1; nvcuda::wmma::load_matrix_sync(b.f_col, ptr + off, stride); } else { b.is_col = 0; nvcuda::wmma::load_matrix_sync(b.f_row, ptr + off, stride); } }\n");
+            format(cu_src, "__device__ static __forceinline__ void coopMatLoad(coopmat<float, 0, 16, 16, 2>& c, const float* ptr, unsigned int off, unsigned int stride, int) { nvcuda::wmma::load_matrix_sync(c.f, ptr + off, stride, nvcuda::wmma::mem_row_major); }\n");
+            format(cu_src, "__device__ static __forceinline__ coopmat<float, 0, 16, 16, 2> coopMatMulAdd(const coopmat<__half, 0, 16, 16, 0>& a, const coopmat<__half, 0, 16, 16, 1>& b, coopmat<float, 0, 16, 16, 2> c) { if (b.is_col) nvcuda::wmma::mma_sync(c.f, a.f, b.f_col, c.f); else nvcuda::wmma::mma_sync(c.f, a.f, b.f_row, c.f); return c; }\n");
+            format(cu_src, "__device__ static __forceinline__ void coopMatStore(const coopmat<float, 0, 16, 16, 2>& c, float* ptr, unsigned int off, unsigned int stride, int) { nvcuda::wmma::store_matrix_sync(ptr + off, c.f, stride, nvcuda::wmma::mem_row_major); }\n");
+        }
+        format(cu_src, "using uint = unsigned int;\n");
+        format(cu_src, "using float16_t = __half;\n");
+        format(cu_src, "using uvec4 = uint4;\n");
+        format(cu_src, "struct vec2 {\n");
+        format(cu_src, "    float x, y;\n");
+        format(cu_src, "    __device__ __forceinline__ vec2() {}\n");
+        format(cu_src, "    __device__ __forceinline__ vec2(float a, float b) : x(a), y(b) {}\n");
+        format(cu_src, "    __device__ __forceinline__ vec2(float2 v) : x(v.x), y(v.y) {}\n");
+        format(cu_src, "};\n");
+        format(cu_src, "struct vec4 {\n");
+        format(cu_src, "    float x, y, z, w;\n");
+        format(cu_src, "    __device__ __forceinline__ vec4() {}\n");
+        format(cu_src, "    __device__ __forceinline__ explicit vec4(float v) : x(v), y(v), z(v), w(v) {}\n");
+        format(cu_src, "    __device__ __forceinline__ vec4(float a, float b, float c, float d) : x(a), y(b), z(c), w(d) {}\n");
+        format(cu_src, "    __device__ __forceinline__ vec4(float4 v) : x(v.x), y(v.y), z(v.z), w(v.w) {}\n");
+        format(cu_src, "    __device__ __forceinline__ vec4 operator+(vec4 o) const { return vec4(x+o.x, y+o.y, z+o.z, w+o.w); }\n");
+        format(cu_src, "    __device__ __forceinline__ vec4 operator-(vec4 o) const { return vec4(x-o.x, y-o.y, z-o.z, w-o.w); }\n");
+        format(cu_src, "    __device__ __forceinline__ vec4 operator*(vec4 o) const { return vec4(x*o.x, y*o.y, z*o.z, w*o.w); }\n");
+        format(cu_src, "    __device__ __forceinline__ vec4 operator/(vec4 o) const { return vec4(x/o.x, y/o.y, z/o.z, w/o.w); }\n");
+        format(cu_src, "    __device__ __forceinline__ vec4 operator*(float s) const { return vec4(x*s, y*s, z*s, w*s); }\n");
+        format(cu_src, "};\n");
+        format(cu_src, "__device__ static __forceinline__ float dot(vec4 a, vec4 b) { return a.x*b.x + a.y*b.y + a.z*b.z + a.w*b.w; }\n");
+        format(cu_src, "__device__ static __forceinline__ vec4 fma(vec4 a, vec4 b, vec4 c) { return vec4(fmaf(a.x,b.x,c.x), fmaf(a.y,b.y,c.y), fmaf(a.z,b.z,c.z), fmaf(a.w,b.w,c.w)); }\n");
+        format(cu_src, "__device__ static __forceinline__ float uintBitsToFloat(uint u) { return __uint_as_float(u); }\n");
+        format(cu_src, "__device__ static __forceinline__ uint floatBitsToUint(float f) { return __float_as_uint(f); }\n");
+        format(cu_src, "__device__ static __forceinline__ vec2 unpackHalf2x16(uint u) { return vec2(__half22float2(*reinterpret_cast<const __half2*>(&u))); }\n");
+        format(cu_src, "__device__ static __forceinline__ uint packHalf2x16(vec2 v) { __half2 h = __floats2half2_rn(v.x, v.y); return *reinterpret_cast<const uint*>(&h); }\n");
+        format(cu_src, "__device__ static __forceinline__ float inversesqrt(float x) { return rsqrtf(x); }\n");
+        format(cu_src, "__device__ static __forceinline__ int dotPacked4x8EXT(int a, int b) { return __dp4a(a, b, 0); }\n");
+        let uses_e2m1 = find(body_glsl, "goose_e2m1x2(") >= 0 || find(helpers_glsl, "goose_e2m1x2(") >= 0;
+        if uses_e2m1 {
+            format(cu_src, "__device__ static __forceinline__ uint goose_e2m1x2(uint b) { uint r; asm(\"{ .reg .b8 t0, t1; mov.b16 {t0, t1}, %1; cvt.rn.f16x2.e2m1x2 %0, t0; }\" : \"=r\"(r) : \"h\"((unsigned short)(b))); return r; }\n");
+        }
+        format(cu_src, "__device__ static __forceinline__ uint goose_hfma2(uint a, uint b, uint c) { __half2 r = __hfma2(*reinterpret_cast<const __half2*>(&a), *reinterpret_cast<const __half2*>(&b), *reinterpret_cast<const __half2*>(&c)); return *reinterpret_cast<const uint*>(&r); }\n");
+        format(cu_src, "__device__ static __forceinline__ float goose_h2sum(uint a) { float2 f = __half22float2(*reinterpret_cast<const __half2*>(&a)); return f.x + f.y; }\n");
+        format(cu_src, "__device__ static __forceinline__ float subgroupAdd(float x) {\n");
+        format(cu_src, "    x += __shfl_xor_sync(0xffffffffu, x, 16);\n");
+        format(cu_src, "    x += __shfl_xor_sync(0xffffffffu, x, 8);\n");
+        format(cu_src, "    x += __shfl_xor_sync(0xffffffffu, x, 4);\n");
+        format(cu_src, "    x += __shfl_xor_sync(0xffffffffu, x, 2);\n");
+        format(cu_src, "    x += __shfl_xor_sync(0xffffffffu, x, 1);\n");
+        format(cu_src, "    return x;\n");
+        format(cu_src, "}\n");
+        format(cu_src, "__device__ static __forceinline__ float subgroupMax(float x) {\n");
+        format(cu_src, "    x = fmaxf(x, __shfl_xor_sync(0xffffffffu, x, 16));\n");
+        format(cu_src, "    x = fmaxf(x, __shfl_xor_sync(0xffffffffu, x, 8));\n");
+        format(cu_src, "    x = fmaxf(x, __shfl_xor_sync(0xffffffffu, x, 4));\n");
+        format(cu_src, "    x = fmaxf(x, __shfl_xor_sync(0xffffffffu, x, 2));\n");
+        format(cu_src, "    x = fmaxf(x, __shfl_xor_sync(0xffffffffu, x, 1));\n");
+        format(cu_src, "    return x;\n");
+        format(cu_src, "}\n");
+        format(cu_src, "__device__ static __forceinline__ void subgroupBarrier() { __syncwarp(); }\n");
+        format(cu_src, "__device__ static __forceinline__ void barrier() { __syncthreads(); }\n");
+        format(cu_src, "__device__ static __forceinline__ void memoryBarrierBuffer() { __threadfence(); }\n\n");
+        if helpers_glsl.len > 0 {
+            emit_cuda_helpers(helpers_glsl, cu_src);
+            format(cu_src, "\n");
+        }
+        let wg_tot = wg_x * wg_y * wg_z;
+        format(cu_src, "extern \"C\" __global__ void __launch_bounds__(", wg_tot, ") goose_main(\n");
+        var p_emitted: i64 = 0;
+        for pass_rw in 0..2 {
+            for pi in 0..fd.params_len {
+                let p = pool.params[fd.params_off + pi];
+                let pname = sym_str(pool.arena, p.name);
+                let t = pool.types[p.ty];
+                if (pass_rw == 0 && !t.is_const) || (pass_rw == 1 && t.is_const) { continue; }
+                let ety, _ = glsl_scalar_type(pool, t.inner);
+                if p_emitted > 0 { format(cu_src, ",\n"); }
+                if t.is_const {
+                    format(cu_src, "    const ", ety, "* __restrict__ ", pname);
+                } else {
+                    format(cu_src, "    ", ety, "* __restrict__ ", pname);
+                }
+                p_emitted += 1;
+            }
+        }
+        format(cu_src, "\n) {\n");
+        format(cu_src, "    const uint3 gl_WorkGroupID = make_uint3(blockIdx.x, blockIdx.y, blockIdx.z);\n");
+        format(cu_src, "    const uint3 gl_LocalInvocationID = make_uint3(threadIdx.x, threadIdx.y, threadIdx.z);\n");
+        format(cu_src, "    const uint3 gl_GlobalInvocationID = make_uint3(blockIdx.x * ", wg_x, "u + threadIdx.x, blockIdx.y * ", wg_y, "u + threadIdx.y, blockIdx.z * ", wg_z, "u + threadIdx.z);\n");
+        format(cu_src, "    (void)gl_WorkGroupID; (void)gl_LocalInvocationID; (void)gl_GlobalInvocationID;\n");
+        if shared_decls.len > 0 {
+            format(cu_src, shared_decls);
+        }
+        format(cu_src, body_glsl, "}\n");
+
+        let uniq_id = clock_ns();
+        var tmp_cu: u8[>..] = [];
+        var tmp_ptx: u8[>..] = [];
+        format(tmp_cu, "/tmp/goose-antt/", fname, "_", uniq_id, ".cu");
+        format(tmp_ptx, "/tmp/goose-antt/", fname, "_", uniq_id, ".ptx");
+        var rm_cmd: u8[>..] = [];
+        format(rm_cmd, "rm -f ", tmp_cu, " ", tmp_ptx);
+        var mk_out: u8[>..] = [];
+        let _ = run_shell_cmd("mkdir -p /tmp/goose-antt", mk_out);
+        if !write_file_atomic(tmp_cu, cu_src) {
+            format(err, "compile-gpu: failed writing ", tmp_cu);
+            return false;
+        }
+        let cu_arch = if uses_e2m1 { "sm_120a" } else { "sm_89" };
+        var cmd: u8[>..] = [];
+        format(cmd, "NVCC=$(command -v nvcc || echo /opt/cuda/bin/nvcc); $NVCC --ptx -arch=", cu_arch, " -O3 --use_fast_math ", tmp_cu, " -o ", tmp_ptx, " 2>&1");
+        var cmd_out: u8[>..] = [];
+        let rc = run_shell_cmd(cmd, cmd_out);
+        if rc != 0 {
+            let _ = run_shell_cmd(rm_cmd, mk_out);
+            format(err, "compile-gpu: nvcc --ptx failed for ", fname, ":\n", cmd_out);
+            return false;
+        }
+        var ptx_raw: u8[>..] = [];
+        if !read_file(tmp_ptx, ptx_raw) || ptx_raw.len == 0 {
+            let _ = run_shell_cmd(rm_cmd, mk_out);
+            format(err, "compile-gpu: failed reading PTX ", tmp_ptx);
+            return false;
+        }
+        let _ = run_shell_cmd(rm_cmd, mk_out);
+
+        var ptx: u8[>..] = [];
+        format(ptx, "// WG: ", wg_x, " ", wg_y, " ", wg_z, "\n", ptx_raw);
+        ptx.push(0); // NUL-terminated for direct cuModuleLoadData!
+
+        format(out, "// Compiled to CUDA PTX (sm_89+, ", ptx.len, " bytes)\n");
+        format(out, "const SHADER_", upper, "_PTX: u8[", ptx.len, "] = [\n");
+        for bi in 0..ptx.len {
+            if bi % 16 == 0 { format(out, "    "); }
+            format(out, ptx[bi] as i64);
+            if bi + 1 < ptx.len { format(out, ","); }
+            if bi % 16 == 15 || bi + 1 == ptx.len { format(out, "\n"); }
+            else { format(out, " "); }
+        }
+        format(out, "];\n\n");
         return true;
     }
 
@@ -1264,7 +1569,7 @@ fn compile_gpu_kernels_target(
     src_path: const u8[:],
     out_path: const u8[:],
     opt_pkg: const u8[:],
-    is_metal: bool,
+    target: i64,
     report: u8[>..]&,
     err: u8[>..]&,
 ) -> bool {
@@ -1309,12 +1614,12 @@ fn compile_gpu_kernels_target(
         if is_gpu_kernel_fn(pool, fd) {
             let smem_b, gok = check_gpu_kernel_safety(pool, fd, err);
             if !gok { return false; }
-            if is_metal && smem_b > 32768 {
+            if target == GPU_TGT_METAL && smem_b > 32768 {
                 format(err, "compile-gpu: kernel ", sym_str(pool.arena, fd.name), " uses ", smem_b, " B threadgroup memory (exceeds 32 KB Apple Silicon Metal limit)");
                 return false;
             }
             if smem_b > max_smem { max_smem = smem_b; }
-            if !emit_gpu_kernel_shader(pool, fd, helpers_glsl, is_metal, out, err) { return false; }
+            if !emit_gpu_kernel_shader(pool, fd, helpers_glsl, target, out, err) { return false; }
             n_kernels += 1;
         }
     }
@@ -1327,8 +1632,8 @@ fn compile_gpu_kernels_target(
         format(err, "compile-gpu: failed to write ", out_path);
         return false;
     }
-    let tgt_name: const u8[:] = if is_metal { "Metal MSL" } else { "Vulkan SPIR-V" };
-    let smem_lim: const u8[:] = if is_metal { "32 KB" } else { "48 KB" };
+    let tgt_name: const u8[:] = if target == GPU_TGT_METAL { "Metal MSL" } else if target == GPU_TGT_CUDA { "CUDA PTX" } else if target == GPU_TGT_HIP { "ROCm/HIP" } else { "Vulkan SPIR-V" };
+    let smem_lim: const u8[:] = if target == GPU_TGT_METAL { "32 KB" } else { "48 KB" };
     format(report, "compile-gpu: compiled ", n_kernels, " Goose GPU kernel(s) [", tgt_name, "] (+", n_verified, " AnTT-verified, +", n_helpers, " local helpers; gpu-check: ok, max SMEM ", max_smem, " B <= ", smem_lim, ") -> ", out_path, "\n");
     return true;
 }
@@ -1340,5 +1645,5 @@ fn compile_gpu_kernels(
     report: u8[>..]&,
     err: u8[>..]&,
 ) -> bool {
-    return compile_gpu_kernels_target(src_path, out_path, opt_pkg, false, report, err);
+    return compile_gpu_kernels_target(src_path, out_path, opt_pkg, GPU_TGT_VULKAN, report, err);
 }
