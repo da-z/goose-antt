@@ -923,6 +923,7 @@ fn emit_gpu_kernel_shader(
         format(msl_src, "#include <metal_simdgroup_matrix>\n");
         format(msl_src, "using namespace metal;\n\n");
         format(msl_src, "using float16_t = half;\n");
+        format(msl_src, "using vec2 = float2;\n");
         format(msl_src, "using vec4 = float4;\n");
         format(msl_src, "using uvec4 = uint4;\n");
         format(msl_src, "static inline float uintBitsToFloat(uint u) { return as_type<float>(u); }\n");
