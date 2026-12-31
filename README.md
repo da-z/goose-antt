@@ -5,19 +5,9 @@
 
 Formal verification bridge and GPU compute shader compiler for [Goose](https://github.com/aardappel/goose) and [AnTT](https://github.com/anthropics/rattle). It proves pure-Goose contracts with zero axioms in `antt-core`, checks GPU safety properties statically, and compiles Goose compute kernels into Vulkan 1.4 SPIR-V or native Apple Silicon Metal MSL without hand-written shaders.
 
-This repository contains the core toolchain, AnTT logic library, static GPU safety checker, and headless compute runtimes so downstream projects (`llama.goose`, `honk`, and `goose-antt-examples`) can import it as a Goose package or git submodule. The 51 verified examples, 442 zero-axiom proofs, CPU/GPU benchmarks, and charts live in [da-z/goose-antt-examples](https://github.com/da-z/goose-antt-examples).
+This repository contains the `goose-antt` verifier, AnTT logic library, static GPU safety checker, and shader compiler. The headless Vulkan 1.4 and Apple Silicon Metal compute runtime lives in [da-z/goose-gpu](https://github.com/da-z/goose-gpu), the dual-target tensor library lives in [da-z/goose-tensor](https://github.com/da-z/goose-tensor), and the 51 verified examples, 442 zero-axiom proofs, CPU/GPU benchmarks, and charts live in [da-z/goose-antt-examples](https://github.com/da-z/goose-antt-examples).
 
 ## Quick start
-
-### Import the GPU runtime as a Goose package
-
-To use the headless Vulkan 1.4 and native Apple Silicon Metal runtime without git submodules, import `vk_compute` directly:
-
-```goose
-import vk_compute from "da-z/goose-antt@v0.1.10";
-```
-
-Goose fetches the package into `~/.goose/pkg/` and splices `gpu/vk_compute.h` via `vk_compute.build` (which dispatches to `gpu/metal_compute.h` on macOS). Using a git submodule (`git submodule add https://github.com/da-z/goose-antt.git upstream/goose-antt`) also works.
 
 ### Build the toolchain
 
@@ -47,7 +37,7 @@ Compile a `.goose` kernel file to Vulkan 1.4 SPIR-V (`GSHD` shader bundle) or na
 ./bin/goose-antt compile-gpu --target metal path/to/kernels.goose path/to/shaders.goose path/to/verified_core
 ```
 
-`compile-gpu` runs `gpu-check` on every kernel before emitting shader code and aborts on any barrier-uniformity, shared-memory budget, static-bounds, or data-race violation.
+`compile-gpu` runs `gpu-check` on every kernel before emitting shader code and aborts on any barrier-uniformity, shared-memory budget, static-bounds, or data-race violation. Dispatch the compiled shaders at runtime with [da-z/goose-gpu](https://github.com/da-z/goose-gpu) (`import vk_compute from "da-z/goose-gpu@v0.1.0";`).
 
 ### Run regression tests
 
@@ -63,8 +53,6 @@ GOOSE_CC=clang goose build --simd native src/tests.goose -o /tmp/goose_antt_test
 | Goose-to-AnTT verifier | [`src/`](src/) | Parses Goose source (`lexer.goose`, `parser.goose`, `ast.goose`), lowers pure kernels and loop invariants into zero-axiom AnTT models (`emit_model.goose`, `emit_loops.goose`, `emit_types.goose`, `emit_needs.goose`), verifies proofs with `antt-core --kernel`, audits FFI boundaries and spec warnings (`runner.goose`), and runs contract fuzzing (`fuzz.goose`). |
 | GPU shader compiler | [`src/emit_gpu.goose`](src/emit_gpu.goose) | Compiles pure-Goose compute kernels to Vulkan SPIR-V (GLSL 450 via `embed_shader` or `glslangValidator` for cooperative-matrix / FP16 kernels) or native Apple Silicon Metal MSL, inlining AnTT-verified pure helpers from the core package. |
 | Static GPU safety checker | [`src/gpu_check.goose`](src/gpu_check.goose) | Runs automatically during `compile-gpu` to verify workgroup and subgroup barrier uniformity (two-pass loop fixed point), shared-memory budgets (`<= 48 KB` portable limit), invocation limits, static shared-memory bounds, and barrier-epoch RAW/WAR race freedom. |
-| Headless Vulkan 1.4 runtime | [`gpu/vk_compute.h`](gpu/vk_compute.h), [`gpu/vk_compute.goose`](gpu/vk_compute.goose) | Loads `libvulkan.so.1` dynamically via `dlopen` (no `vulkan-dev` headers required). Supports multi-slot reusable command buffers (`vk_cmd_select`), host-visible coherent buffers (`vk_buf_create_host`), a deduplicated `VkPipeline` cache, a persistent staging buffer, a dedicated hardware async DMA transfer queue (`vk_dma_*`), `requiredSubgroupSize = 32`, cooperative matrix extensions, and integer dot products. |
-| Native Metal runtime | [`gpu/metal_compute.h`](gpu/metal_compute.h) | Implements the same `goose_vk_*` ABI on macOS using pure C via `dlopen` on `libobjc`, `Metal.framework`, and `Foundation.framework` (no Objective-C++ or extra linker flags). Uses unified `MTLResourceStorageModeShared` memory, runtime MSL compilation with a 256-entry PSO cache, `simdgroup_matrix` hardware matrix ops, and single-encoder reusable command replay. |
 | Core logic library | [`goose_logic/`](goose_logic/) | Shared AnTT arithmetic, word, vector, slice, and IEEE 754 float semantics used by generated proof obligations. |
 | CLI launcher and tests | [`bin/goose-antt`](bin/goose-antt), [`src/tests.goose`](src/tests.goose) | POSIX `sh` launcher and native regression suite, including 18 `gpu-check` safety tests. |
 | Agent skills | [`skills/antt`](skills/antt), [`skills/goose`](skills/goose) | Reference guides for writing AnTT proofs and high-performance Goose code. |
@@ -80,13 +68,13 @@ GOOSE_CC=clang goose build --simd native src/tests.goose -o /tmp/goose_antt_test
    - Enforces workgroup invocation limits, static shared-memory array bounds, and portable shared-memory limits (`<= 48 KB`; kernels targeting Apple Silicon Metal keep shared memory `<= 32 KB`).
    - Tracks read and write barrier epochs per shared array to reject unprotected cross-thread RAW or WAR hazards.
 4. **Lower to GLSL 450 or Metal MSL (`src/emit_gpu.goose`).** Translates Goose GPU constructs into target-specific shader code and enables required extensions automatically.
-5. **Embed shader modules (`src/emit_gpu.goose`).** On Vulkan, standard kernels emit `let SHADER_<NAME> = embed_shader("comp", ...)` (`GSHD` bundles compiled by Goose), while `VK_KHR_cooperative_matrix` and FP16 kernels invoke `glslangValidator -V --target-env vulkan1.3` (with optional `spirv-opt -O`) and embed raw SPIR-V bytes as `const SHADER_<NAME>: u8[...]`. On `--target metal`, the generated MSL source is embedded directly for runtime compilation by `gpu/metal_compute.h`. In both cases, host code loads the resulting constants through `vk_pipe_create`.
+5. **Embed shader modules (`src/emit_gpu.goose`).** On Vulkan, standard kernels emit `let SHADER_<NAME> = embed_shader("comp", ...)` (`GSHD` bundles compiled by Goose), while `VK_KHR_cooperative_matrix` and FP16 kernels invoke `glslangValidator -V --target-env vulkan1.3` (with optional `spirv-opt -O`) and embed raw SPIR-V bytes as `const SHADER_<NAME>: u8[...]`. On `--target metal`, the generated MSL source is embedded directly for runtime compilation by [da-z/goose-gpu](https://github.com/da-z/goose-gpu). In both cases, host code loads the resulting constants through `vk_pipe_create` or `vk_pipe_create_dual`.
 
 ### GPU intrinsic mapping
 
 | Goose construct | Vulkan GLSL 450 | Apple Silicon Metal MSL |
 | --- | --- | --- |
-| `gpu_workgroup(x, y, z)` | `layout(local_size_x/y/z = ...) in;` | Workgroup metadata consumed by `metal_compute.h` |
+| `gpu_workgroup(x, y, z)` | `layout(local_size_x/y/z = ...) in;` | Workgroup metadata consumed by `da-z/goose-gpu` (`c/metal_compute.h`) |
 | `const T[:]` / `distinct T[:]` | `readonly` / `restrict` `std430` SSBO bindings | `device const T*` / `device T*` buffer parameters |
 | `var s...: T[N]` | `shared T s...[N];` | `threadgroup T s...[N];` |
 | `UVec4` | 128-bit coalesced `uvec4` loads and stores | 128-bit coalesced `uint4` loads and stores |
@@ -110,6 +98,8 @@ Across the benchmarks in [da-z/goose-antt-examples](https://github.com/da-z/goos
 
 ## Ecosystem
 
+- **[da-z/goose-gpu](https://github.com/da-z/goose-gpu):** Headless Vulkan 1.4 and native Apple Silicon Metal GPU compute runtime (`vk_compute`).
+- **[da-z/goose-tensor](https://github.com/da-z/goose-tensor):** Dual-target Vulkan 1.4 and Apple Silicon Metal tensor and cooperative-matrix GEMM library built on `goose-gpu`.
 - **[da-z/goose-antt-examples](https://github.com/da-z/goose-antt-examples):** 51 verified scientific and ML examples, 442 zero-axiom AnTT contracts, 147 GPU compute shaders, and CPU/GPU benchmarks against cuBLAS, cuFFT, FFTW3, FAISS, PyTorch, SciPy, cuSOLVER, and cuSPARSE.
 - **[da-z/llama.goose](https://github.com/da-z/llama.goose):** Clean-room, AnTT-verified pure-Goose GGUF, `.basalt` NVFP4, and `safetensors` / MLX LLM inference engine for Vulkan 1.4, Apple Silicon Metal, and AVX-512 CPU with DFlash-2 speculative decoding.
 - **[da-z/honk](https://github.com/da-z/honk):** Pure-Goose, AnTT-verified HTTP/1.1, Radix Trie, and RFC 8446 TLS 1.3 web framework with post-quantum cryptography.

@@ -1,2 +1,0 @@
-c_headers = ["gpu/vk_compute.h"];
-c_libs_linux = ["dl"];
