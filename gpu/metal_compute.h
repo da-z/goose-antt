@@ -32,7 +32,7 @@ static void    (*p_objc_autoreleasePoolPop)(void*) = NULL;
 #define MTL_MAX_BUFS  8192
 #define MTL_MAX_PIPES 4096
 #define MTL_MAX_BIND  31
-#define MTL_MAX_CMDS  8
+#define MTL_MAX_CMDS  128
 
 typedef struct {
     unsigned long width;
@@ -57,9 +57,10 @@ typedef struct {
 } MtlPipeSlot;
 
 typedef struct {
-    int      is_barrier;
-    int      pipe_id;
-    uint32_t gx, gy, gz;
+    int      is_barrier; // 0 = dispatch, 1 = barrier, 2 = blit buffer copy
+    int      pipe_id;    // or src_id when is_barrier == 2
+    uint32_t gx, gy, gz; // or dst_id in gx when is_barrier == 2
+    int64_t  src_off, dst_off, copy_sz;
 } MtlCmdOp;
 
 typedef struct {
@@ -87,6 +88,8 @@ static MtlCmdList        g_mtl_cmds[MTL_MAX_CMDS];
 static MtlPsoCacheEntry  g_mtl_pso_cache[MTL_MAX_PSO_CACHE];
 static int               g_mtl_pso_cnt = 0;
 static int               g_mtl_slot  = 0;
+static mtl_id            g_mtl_async_cb = NULL;
+static uint64_t          g_mtl_async_t0 = 0;
 
 static uint64_t mtl_now_ns(void) {
     struct timespec ts;
@@ -196,14 +199,15 @@ static inline int64_t mtl_copy_in(int64_t id_buf, int64_t off_bytes, const void*
     return 0;
 }
 
-static inline int64_t mtl_copy_out(int64_t id_buf, void* dst, int64_t count, size_t elem_sz) {
+static inline int64_t mtl_copy_out_at(int64_t id_buf, int64_t off_bytes, void* dst, int64_t count, size_t elem_sz) {
     if (id_buf < 0 || id_buf >= MTL_MAX_BUFS || !g_mtl_bufs[id_buf].in_use) return -1;
-    if (count < 0) return -2;
+    if (off_bytes < 0 || count < 0) return -2;
     if (count == 0) return 0;
     if (!dst) return -3;
+    size_t off = (size_t)off_bytes;
     size_t nbytes = (size_t)count * elem_sz;
-    if (nbytes > g_mtl_bufs[id_buf].size) return -2;
-    memcpy(dst, g_mtl_bufs[id_buf].ptr, nbytes);
+    if (off > g_mtl_bufs[id_buf].size || nbytes > g_mtl_bufs[id_buf].size - off) return -2;
+    memcpy(dst, (uint8_t*)g_mtl_bufs[id_buf].ptr + off, nbytes);
     return 0;
 }
 
@@ -214,7 +218,10 @@ static inline int64_t goose_vk_upload_f32_at(int64_t id_buf, int64_t off_bytes, 
     return mtl_copy_in(id_buf, off_bytes, data.data, data.len, sizeof(float));
 }
 static inline int64_t goose_vk_download_f32(int64_t id_buf, sl_f32 data) {
-    return mtl_copy_out(id_buf, data.data, data.len, sizeof(float));
+    return mtl_copy_out_at(id_buf, 0, data.data, data.len, sizeof(float));
+}
+static inline int64_t goose_vk_download_f32_at(int64_t id_buf, int64_t off_bytes, sl_f32 data) {
+    return mtl_copy_out_at(id_buf, off_bytes, data.data, data.len, sizeof(float));
 }
 static inline int64_t goose_vk_upload_u32(int64_t id_buf, sl_u32 data) {
     return mtl_copy_in(id_buf, 0, data.data, data.len, sizeof(uint32_t));
@@ -223,7 +230,10 @@ static inline int64_t goose_vk_upload_u32_at(int64_t id_buf, int64_t off_bytes, 
     return mtl_copy_in(id_buf, off_bytes, data.data, data.len, sizeof(uint32_t));
 }
 static inline int64_t goose_vk_download_u32(int64_t id_buf, sl_u32 data) {
-    return mtl_copy_out(id_buf, data.data, data.len, sizeof(uint32_t));
+    return mtl_copy_out_at(id_buf, 0, data.data, data.len, sizeof(uint32_t));
+}
+static inline int64_t goose_vk_download_u32_at(int64_t id_buf, int64_t off_bytes, sl_u32 data) {
+    return mtl_copy_out_at(id_buf, off_bytes, data.data, data.len, sizeof(uint32_t));
 }
 
 static inline int64_t goose_vk_pipe_create(sl_u8 blob, int64_t n_ro, int64_t n_rw) {
@@ -372,34 +382,54 @@ static inline int mtl_cmd_push(MtlCmdList* cl, MtlCmdOp op) {
 static inline int64_t goose_vk_cmd_dispatch(int64_t pipe_id, int64_t gx, int64_t gy, int64_t gz) {
     if (pipe_id < 0 || pipe_id >= MTL_MAX_PIPES || !g_mtl_pipes[pipe_id].in_use) return -1;
     if (gx <= 0 || gy <= 0 || gz <= 0) return -2;
-    return mtl_cmd_push(&g_mtl_cmds[g_mtl_slot], (MtlCmdOp){ 0, (int)pipe_id, (uint32_t)gx, (uint32_t)gy, (uint32_t)gz });
+    return mtl_cmd_push(&g_mtl_cmds[g_mtl_slot], (MtlCmdOp){ 0, (int)pipe_id, (uint32_t)gx, (uint32_t)gy, (uint32_t)gz, 0, 0, 0 });
+}
+
+static inline int64_t goose_vk_cmd_copy_buffer(int64_t src_id, int64_t src_off, int64_t dst_id, int64_t dst_off, int64_t size_bytes) {
+    if (size_bytes <= 0 || src_off < 0 || dst_off < 0) return -1;
+    if (src_id < 0 || src_id >= MTL_MAX_BUFS || !g_mtl_bufs[src_id].in_use) return -1;
+    if (dst_id < 0 || dst_id >= MTL_MAX_BUFS || !g_mtl_bufs[dst_id].in_use) return -1;
+    if ((size_t)(src_off + size_bytes) > g_mtl_bufs[src_id].size) return -1;
+    if ((size_t)(dst_off + size_bytes) > g_mtl_bufs[dst_id].size) return -1;
+    return mtl_cmd_push(&g_mtl_cmds[g_mtl_slot], (MtlCmdOp){ 2, (int)src_id, (uint32_t)dst_id, 0, 0, src_off, dst_off, size_bytes });
 }
 
 static inline void goose_vk_cmd_barrier(void) {
-    (void)mtl_cmd_push(&g_mtl_cmds[g_mtl_slot], (MtlCmdOp){ 1, -1, 0, 0, 0 });
+    (void)mtl_cmd_push(&g_mtl_cmds[g_mtl_slot], (MtlCmdOp){ 1, -1, 0, 0, 0, 0, 0, 0 });
 }
 
 static inline int64_t goose_vk_cmd_end(void) {
     return 0;
 }
 
-static inline double mtl_exec_ops_timed(const MtlCmdOp* ops, int len) {
-    if (!g_mtl_queue) return -1.0;
-    void* pool = p_objc_autoreleasePoolPush();
-    uint64_t t0 = mtl_now_ns();
+static inline mtl_id mtl_encode_and_commit(const MtlCmdOp* ops, int len) {
+    if (!g_mtl_queue) return NULL;
     mtl_id cb = mtl_msg0(g_mtl_queue, "commandBuffer");
-    if (!cb) { p_objc_autoreleasePoolPop(pool); return -1.0; }
+    if (!cb) return NULL;
     mtl_id enc = mtl_msg0(cb, "computeCommandEncoder");
-    if (!enc) { p_objc_autoreleasePoolPop(pool); return -1.0; }
+    if (!enc) return NULL;
     mtl_sel sel_pso = p_sel_registerName("setComputePipelineState:");
     mtl_sel sel_buf = p_sel_registerName("setBuffer:offset:atIndex:");
     mtl_sel sel_dsp = p_sel_registerName("dispatchThreadgroups:threadsPerThreadgroup:");
     mtl_sel sel_bar = p_sel_registerName("memoryBarrierWithScope:");
+    mtl_sel sel_cp  = p_sel_registerName("copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:");
     for (int i = 0; i < len; i++) {
         MtlCmdOp op = ops[i];
-        if (op.is_barrier) {
-            // MTLBarrierScopeBuffers = 1
+        if (op.is_barrier == 1) {
             ((void(*)(mtl_id, mtl_sel, unsigned long))p_objc_msgSend)(enc, sel_bar, 1UL);
+            continue;
+        }
+        if (op.is_barrier == 2) {
+            mtl_msg0_v(enc, "endEncoding");
+            mtl_id blit = mtl_msg0(cb, "blitCommandEncoder");
+            if (blit) {
+                ((void(*)(mtl_id, mtl_sel, mtl_id, unsigned long, mtl_id, unsigned long, unsigned long))p_objc_msgSend)(
+                    blit, sel_cp, g_mtl_bufs[op.pipe_id].buf, (unsigned long)op.src_off,
+                    g_mtl_bufs[op.gx].buf, (unsigned long)op.dst_off, (unsigned long)op.copy_sz);
+                mtl_msg0_v(blit, "endEncoding");
+            }
+            enc = mtl_msg0(cb, "computeCommandEncoder");
+            if (!enc) return NULL;
             continue;
         }
         MtlPipeSlot* p = &g_mtl_pipes[op.pipe_id];
@@ -416,6 +446,15 @@ static inline double mtl_exec_ops_timed(const MtlCmdOp* ops, int len) {
     }
     mtl_msg0_v(enc, "endEncoding");
     mtl_msg0_v(cb, "commit");
+    return cb;
+}
+
+static inline double mtl_exec_ops_timed(const MtlCmdOp* ops, int len) {
+    if (!g_mtl_queue) return -1.0;
+    void* pool = p_objc_autoreleasePoolPush();
+    uint64_t t0 = mtl_now_ns();
+    mtl_id cb = mtl_encode_and_commit(ops, len);
+    if (!cb) { p_objc_autoreleasePoolPop(pool); return -1.0; }
     mtl_msg0_v(cb, "waitUntilCompleted");
     uint64_t dt = mtl_now_ns() - t0;
     mtl_id cb_err = mtl_msg0(cb, "error");
@@ -438,6 +477,43 @@ static inline double goose_vk_cmd_submit_timed(void) {
     return goose_vk_cmd_resubmit_timed();
 }
 
+static inline int64_t goose_vk_cmd_submit_async(void) {
+    if (!g_mtl_queue) return -1;
+    if (g_mtl_async_cb) {
+        mtl_msg0_v(g_mtl_async_cb, "waitUntilCompleted");
+        mtl_msg0_v(g_mtl_async_cb, "release");
+        g_mtl_async_cb = NULL;
+    }
+    void* pool = p_objc_autoreleasePoolPush();
+    MtlCmdList* cl = &g_mtl_cmds[g_mtl_slot];
+    g_mtl_async_t0 = mtl_now_ns();
+    mtl_id cb = mtl_encode_and_commit(cl->ops, cl->len);
+    if (cb) {
+        mtl_msg0(cb, "retain");
+        g_mtl_async_cb = cb;
+    }
+    p_objc_autoreleasePoolPop(pool);
+    return cb ? 0 : -1;
+}
+
+static inline double goose_vk_cmd_wait(void) {
+    if (!g_mtl_async_cb) return 0.0;
+    void* pool = p_objc_autoreleasePoolPush();
+    mtl_msg0_v(g_mtl_async_cb, "waitUntilCompleted");
+    uint64_t dt = mtl_now_ns() - g_mtl_async_t0;
+    mtl_id cb_err = mtl_msg0(g_mtl_async_cb, "error");
+    mtl_msg0_v(g_mtl_async_cb, "release");
+    g_mtl_async_cb = NULL;
+    if (cb_err) {
+        mtl_id desc = mtl_msg0(cb_err, "localizedDescription");
+        fprintf(stderr, "metal_compute: async command buffer error: %s\n", mtl_utf8(desc));
+        p_objc_autoreleasePoolPop(pool);
+        return -1.0;
+    }
+    p_objc_autoreleasePoolPop(pool);
+    return (double)dt;
+}
+
 static inline double goose_vk_dispatch_timed(int64_t pipe_id, int64_t gx, int64_t gy, int64_t gz, int64_t iters) {
     if (pipe_id < 0 || pipe_id >= MTL_MAX_PIPES || !g_mtl_pipes[pipe_id].in_use) return -1.0;
     if (gx <= 0 || gy <= 0 || gz <= 0 || iters <= 0) return -1.0;
@@ -446,8 +522,8 @@ static inline double goose_vk_dispatch_timed(int64_t pipe_id, int64_t gx, int64_
     if (!tmp) return -1.0;
     int k = 0;
     for (int64_t i = 0; i < iters; i++) {
-        tmp[k++] = (MtlCmdOp){ 0, (int)pipe_id, (uint32_t)gx, (uint32_t)gy, (uint32_t)gz };
-        if (i + 1 < iters) tmp[k++] = (MtlCmdOp){ 1, -1, 0, 0, 0 };
+        tmp[k++] = (MtlCmdOp){ 0, (int)pipe_id, (uint32_t)gx, (uint32_t)gy, (uint32_t)gz, 0, 0, 0 };
+        if (i + 1 < iters) tmp[k++] = (MtlCmdOp){ 1, -1, 0, 0, 0, 0, 0, 0 };
     }
     double dt = mtl_exec_ops_timed(tmp, k);
     free(tmp);
@@ -455,6 +531,11 @@ static inline double goose_vk_dispatch_timed(int64_t pipe_id, int64_t gx, int64_
 }
 
 static inline void goose_vk_shutdown(void) {
+    if (g_mtl_async_cb) {
+        mtl_msg0_v(g_mtl_async_cb, "waitUntilCompleted");
+        mtl_msg0_v(g_mtl_async_cb, "release");
+        g_mtl_async_cb = NULL;
+    }
     for (int i = 0; i < MTL_MAX_CMDS; i++) {
         if (g_mtl_cmds[i].ops) { free(g_mtl_cmds[i].ops); g_mtl_cmds[i].ops = NULL; }
         g_mtl_cmds[i].len = g_mtl_cmds[i].cap = 0;

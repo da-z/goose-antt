@@ -86,9 +86,12 @@ typedef uint64_t VkFence;
 #define VK_COMMAND_BUFFER_LEVEL_PRIMARY 0
 #define VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT 0x00000001
 #define VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT 0x00000800
+#define VK_PIPELINE_STAGE_TRANSFER_BIT 0x00001000
 #define VK_PIPELINE_STAGE_HOST_BIT 0x00004000
 #define VK_ACCESS_SHADER_READ_BIT 0x00000020
 #define VK_ACCESS_SHADER_WRITE_BIT 0x00000040
+#define VK_ACCESS_TRANSFER_READ_BIT 0x00000800
+#define VK_ACCESS_TRANSFER_WRITE_BIT 0x00001000
 #define VK_ACCESS_HOST_READ_BIT 0x00002000
 
 typedef struct {
@@ -377,10 +380,12 @@ static VkDevice g_dev = NULL;
 static VkQueue g_queue = NULL;
 static uint32_t g_qfam = 0;
 static VkPhysicalDeviceMemoryProperties g_mem_props;
+#define VK_MAX_CMDS 128
 static VkCommandPool g_cmd_pool = VK_NULL_HANDLE;
-static VkCommandBuffer g_cmds[8] = { NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+static VkCommandBuffer g_cmds[VK_MAX_CMDS];
 static VkCommandBuffer g_xfer_cmd = NULL;
 static VkCommandBuffer g_cmd = NULL;
+static uint64_t g_async_t0 = 0;
 static int g_has_sg32_ctrl = 0;
 static VkDescriptorPool g_desc_pool = VK_NULL_HANDLE;
 static char g_gpu_name[256] = "unknown";
@@ -584,14 +589,14 @@ int64_t goose_vk_init(void) {
         .queueFamilyIndex = g_qfam,
     };
     if (p_vkCreateCommandPool(g_dev, &cpci, NULL, &g_cmd_pool) != VK_SUCCESS) return -5;
-    VkCommandBuffer all_cmds[9];
+    VkCommandBuffer all_cmds[VK_MAX_CMDS + 1];
     VkCommandBufferAllocateInfo cbai = {
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
-        .commandPool = g_cmd_pool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 9,
+        .commandPool = g_cmd_pool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = VK_MAX_CMDS + 1,
     };
     if (p_vkAllocateCommandBuffers(g_dev, &cbai, all_cmds) != VK_SUCCESS) return -6;
-    for (int i = 0; i < 8; i++) g_cmds[i] = all_cmds[i];
-    g_xfer_cmd = all_cmds[8];
+    for (int i = 0; i < VK_MAX_CMDS; i++) g_cmds[i] = all_cmds[i];
+    g_xfer_cmd = all_cmds[VK_MAX_CMDS];
     g_cmd = g_cmds[0];
 
     VkDescriptorPoolSize dps = { .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 65536 };
@@ -723,6 +728,10 @@ static inline int64_t goose_vk_download_f32(int64_t id, sl_f32 data) {
     return transfer_buf(id, (void*)data.data, data.len * 4, 0);
 }
 
+static inline int64_t goose_vk_download_f32_at(int64_t id, int64_t off_bytes, sl_f32 data) {
+    return transfer_buf_at(id, off_bytes, (void*)data.data, data.len * 4, 0);
+}
+
 static inline int64_t goose_vk_upload_u32(int64_t id, sl_u32 data) {
     return transfer_buf(id, (void*)data.data, data.len * 4, 1);
 }
@@ -733,6 +742,10 @@ static inline int64_t goose_vk_upload_u32_at(int64_t id, int64_t off_bytes, sl_u
 
 static inline int64_t goose_vk_download_u32(int64_t id, sl_u32 data) {
     return transfer_buf(id, (void*)data.data, data.len * 4, 0);
+}
+
+static inline int64_t goose_vk_download_u32_at(int64_t id, int64_t off_bytes, sl_u32 data) {
+    return transfer_buf_at(id, off_bytes, (void*)data.data, data.len * 4, 0);
 }
 
 // Create a compute pipeline from a Goose `embed_shader("comp", ...)` GSHD bundle or raw SPIR-V.
@@ -909,7 +922,7 @@ double goose_vk_dispatch_timed(int64_t pipe_id, int64_t gx, int64_t gy, int64_t 
 }
 
 static inline int64_t goose_vk_cmd_select(int64_t slot) {
-    if (!g_dev || slot < 0 || slot >= 8) return -1;
+    if (!g_dev || slot < 0 || slot >= VK_MAX_CMDS) return -1;
     g_cmd = g_cmds[slot];
     return 0;
 }
@@ -932,6 +945,37 @@ static inline int64_t goose_vk_cmd_dispatch(int64_t pipe_id, int64_t gx, int64_t
     VkDescriptorSet sets[2] = { p->ds_ro, p->ds_rw };
     p_vkCmdBindDescriptorSets(g_cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p->layout, 0, 2, sets, 0, NULL);
     p_vkCmdDispatch(g_cmd, (uint32_t)gx, (uint32_t)gy, (uint32_t)gz);
+    return 0;
+}
+
+static inline int64_t goose_vk_cmd_copy_buffer(int64_t src_id, int64_t src_off, int64_t dst_id, int64_t dst_off, int64_t size_bytes) {
+    if (!g_dev || size_bytes <= 0 || src_off < 0 || dst_off < 0) return -1;
+    if (src_id < 0 || src_id >= MAX_BUFS || !g_bufs[src_id].in_use) return -1;
+    if (dst_id < 0 || dst_id >= MAX_BUFS || !g_bufs[dst_id].in_use) return -1;
+    if ((VkDeviceSize)(src_off + size_bytes) > g_bufs[src_id].size) return -1;
+    if ((VkDeviceSize)(dst_off + size_bytes) > g_bufs[dst_id].size) return -1;
+    VkMemoryBarrier b_pre = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+        .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+    };
+    p_vkCmdPipelineBarrier(g_cmd,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &b_pre, 0, NULL, 0, NULL);
+    VkBufferCopy cp = {
+        .srcOffset = (VkDeviceSize)src_off,
+        .dstOffset = (VkDeviceSize)dst_off,
+        .size = (VkDeviceSize)size_bytes,
+    };
+    p_vkCmdCopyBuffer(g_cmd, g_bufs[src_id].buf, g_bufs[dst_id].buf, 1, &cp);
+    VkMemoryBarrier b_post = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+        .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_HOST_READ_BIT,
+    };
+    p_vkCmdPipelineBarrier(g_cmd,
+        VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &b_post, 0, NULL, 0, NULL);
     return 0;
 }
 
@@ -975,6 +1019,19 @@ static inline double goose_vk_cmd_resubmit_timed(void) {
     if (p_vkQueueSubmit(g_queue, 1, &si, VK_NULL_HANDLE) != VK_SUCCESS) return -1.0;
     if (p_vkQueueWaitIdle(g_queue) != VK_SUCCESS) return -1.0;
     return (double)(vk_now_ns() - t0);
+}
+
+static inline int64_t goose_vk_cmd_submit_async(void) {
+    if (!g_dev) return -1;
+    VkSubmitInfo si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &g_cmd };
+    g_async_t0 = vk_now_ns();
+    return (p_vkQueueSubmit(g_queue, 1, &si, VK_NULL_HANDLE) == VK_SUCCESS) ? 0 : -1;
+}
+
+static inline double goose_vk_cmd_wait(void) {
+    if (!g_dev) return -1.0;
+    if (p_vkQueueWaitIdle(g_queue) != VK_SUCCESS) return -1.0;
+    return (double)(vk_now_ns() - g_async_t0);
 }
 
 static inline double goose_vk_cmd_submit_timed(void) {
