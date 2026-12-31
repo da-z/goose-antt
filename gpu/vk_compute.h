@@ -841,8 +841,18 @@ static int64_t transfer_buf_at(int64_t id, int64_t dev_off_bytes, void* host_ptr
         .dstOffset = to_gpu ? (VkDeviceSize)dev_off_bytes : 0,
         .size = (VkDeviceSize)n_bytes,
     };
-    if (to_gpu) p_vkCmdCopyBuffer(g_xfer_cmd, stg_b, g_bufs[id].buf, 1, &cp);
-    else p_vkCmdCopyBuffer(g_xfer_cmd, g_bufs[id].buf, stg_b, 1, &cp);
+    if (to_gpu) {
+        p_vkCmdCopyBuffer(g_xfer_cmd, stg_b, g_bufs[id].buf, 1, &cp);
+    } else {
+        p_vkCmdCopyBuffer(g_xfer_cmd, g_bufs[id].buf, stg_b, 1, &cp);
+        VkMemoryBarrier hbar = {
+            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+            .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+            .dstAccessMask = VK_ACCESS_HOST_READ_BIT,
+        };
+        p_vkCmdPipelineBarrier(g_xfer_cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &hbar, 0, NULL, 0, NULL);
+    }
     p_vkEndCommandBuffer(g_xfer_cmd);
 
     VkSubmitInfo si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &g_xfer_cmd };
@@ -1015,7 +1025,15 @@ static inline int64_t goose_vk_pipe_create(sl_u8 blob, int64_t n_ro, int64_t n_r
             res = p_vkCreateComputePipelines(g_dev, g_pipe_cache, 1, &cpci, NULL, &g_pipes[slot].pipe);
         }
         p_vkDestroyShaderModule(g_dev, mod, NULL);
-        if (res != VK_SUCCESS) return -5;
+        if (res != VK_SUCCESS) {
+            p_vkDestroyPipelineLayout(g_dev, g_pipes[slot].layout, NULL);
+            p_vkDestroyDescriptorSetLayout(g_dev, g_pipes[slot].dsl_ro, NULL);
+            p_vkDestroyDescriptorSetLayout(g_dev, g_pipes[slot].dsl_rw, NULL);
+            g_pipes[slot].layout = VK_NULL_HANDLE;
+            g_pipes[slot].dsl_ro = VK_NULL_HANDLE;
+            g_pipes[slot].dsl_rw = VK_NULL_HANDLE;
+            return -5;
+        }
 
         if (g_pipe_dedup_cnt < MAX_PIPE_CACHE) {
             g_pipe_dedup[g_pipe_dedup_cnt++] = (PipeCacheEntry){

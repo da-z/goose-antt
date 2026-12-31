@@ -546,6 +546,7 @@ static inline int64_t goose_vk_dma_has_queue(void) {
 
 static inline int64_t goose_vk_dma_begin(int64_t slot) {
     if (!g_mtl_queue || slot < 0 || slot > 1) return -1;
+    (void)goose_vk_cmd_wait();
     g_mtl_dma_cmds[slot].len = 0;
     return 0;
 }
