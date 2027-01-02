@@ -1,7 +1,7 @@
 # goose-antt
 
 > [!WARNING]
-> **Maintenance mode:** `goose-antt` gets bug fixes only, and no new features are planned. It is experimental and not intended for production use.
+> **Archived:** `goose-antt` is read-only and no longer developed. It is experimental and not intended for production use.
 
 Formal verification bridge and GPU compute shader compiler for [Goose](https://github.com/aardappel/goose) and [AnTT](https://github.com/anthropics/rattle). It proves pure-Goose contracts with zero axioms in `antt-core`, checks GPU safety properties statically, and compiles Goose compute kernels into Vulkan 1.4 SPIR-V or native Apple Silicon Metal MSL without hand-written shaders.
 
