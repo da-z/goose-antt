@@ -99,8 +99,9 @@ recursive fn expr_is_uint(pool: const AstPool&, eid: i64, uint_vars: const Sym[:
         let cname = sym_str(pool.arena, pool.exprs[e.a].sym);
         return cname == "gpu_wg_x" || cname == "gpu_wg_y" || cname == "gpu_wg_z"
             || cname == "gpu_lx" || cname == "gpu_ly" || cname == "gpu_gid_x" || cname == "gpu_gid_y"
-            || cname == "gpu_e2m1x2" || cname == "gpu_hfma2" || cname == "gpu_pack_f16"
-            || cname == "gpu_f32x2_to_e2m1x2" || cname == "gpu_f32_to_ue4m3";
+            || cname == "gpu_e2m1x2" || cname == "gpu_hfma2" || cname == "gpu_hmul2" || cname == "gpu_prmt" || cname == "gpu_pack_f16" || cname == "gpu_pack_bf16"
+            || cname == "gpu_f32x2_to_e2m1x2" || cname == "gpu_f32_to_ue4m3"
+            || cname == "gpu_sys_load_acq" || cname == "gpu_atomic_add_u32";
     }
     if e.kind == EX_BINARY {
         let op = sym_str(pool.arena, e.sym);
@@ -192,7 +193,12 @@ recursive fn emit_glsl_expr(
         return true;
     }
     if e.kind == EX_FLOAT {
-        format(out, sym_str(pool.arena, e.sym));
+        let fs = sym_str(pool.arena, e.sym);
+        format(out, fs);
+        if fs.len > 0 {
+            let last = fs[fs.len - 1];
+            if last != 102 && last != 70 { format(out, "f"); }
+        }
         return true;
     }
     if e.kind == EX_BOOL {
@@ -407,6 +413,38 @@ recursive fn emit_glsl_expr(
             format(out, "))");
             return true;
         }
+        if cname == "gpu_pack_bf16" && e.list_len == 2 {
+            format(out, "goose_pack_bf16(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 1], false, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
+        if cname == "gpu_unpack_bf16_lo" && e.list_len == 1 {
+            format(out, "uintBitsToFloat((");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], true, uint_vars, out, err) { return false; }
+            format(out, ") << 16u)");
+            return true;
+        }
+        if cname == "gpu_unpack_bf16_hi" && e.list_len == 1 {
+            format(out, "uintBitsToFloat((");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], true, uint_vars, out, err) { return false; }
+            format(out, ") & 0xFFFF0000u)");
+            return true;
+        }
+        if cname == "gpu_u32_to_f32" && e.list_len == 1 {
+            format(out, "uintBitsToFloat(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], true, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
+        if cname == "gpu_f32_to_u32" && e.list_len == 1 {
+            format(out, "floatBitsToUint(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
         if cname == "gpu_e2m1x2" && e.list_len == 1 {
             format(out, "goose_e2m1x2(");
             if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], true, uint_vars, out, err) { return false; }
@@ -440,6 +478,248 @@ recursive fn emit_glsl_expr(
                 if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + mi], mi >= 4, uint_vars, out, err) { return false; }
             }
             format(out, ")");
+            return true;
+        }
+        if cname == "gpu_mma_i8_16x8x32" && e.list_len == 10 {
+            format(out, "goose_mma_i8_16x8x32(");
+            for mi in 0..10 {
+                if mi > 0 { format(out, ", "); }
+                if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + mi], mi >= 4, uint_vars, out, err) { return false; }
+            }
+            format(out, ")");
+            return true;
+        }
+        if cname == "gpu_mma_u8s8_16x8x32" && e.list_len == 10 {
+            format(out, "goose_mma_u8s8_16x8x32(");
+            for mi in 0..10 {
+                if mi > 0 { format(out, ", "); }
+                if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + mi], mi >= 4, uint_vars, out, err) { return false; }
+            }
+            format(out, ")");
+            return true;
+        }
+        if cname == "gpu_mma_f16_16x8x16" && e.list_len == 10 {
+            format(out, "goose_mma_f16_16x8x16(");
+            for mi in 0..10 {
+                if mi > 0 { format(out, ", "); }
+                if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + mi], mi >= 4, uint_vars, out, err) { return false; }
+            }
+            format(out, ")");
+            return true;
+        }
+        if cname == "gpu_mma_f16_16x8x16_f16" && e.list_len == 8 {
+            format(out, "goose_mma_f16_16x8x16_f16(");
+            for mi in 0..8 {
+                if mi > 0 { format(out, ", "); }
+                if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + mi], true, uint_vars, out, err) { return false; }
+            }
+            format(out, ")");
+            return true;
+        }
+        if cname == "gpu_ldmatrix_x4" && e.list_len == 6 {
+            format(out, "goose_ldmatrix_x4(");
+            for mi in 0..6 {
+                if mi > 0 { format(out, ", "); }
+                if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + mi], mi != 4, uint_vars, out, err) { return false; }
+            }
+            format(out, ")");
+            return true;
+        }
+        if cname == "gpu_ldmatrix_x2" && e.list_len == 4 {
+            format(out, "goose_ldmatrix_x2(");
+            for mi in 0..4 {
+                if mi > 0 { format(out, ", "); }
+                if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + mi], mi != 2, uint_vars, out, err) { return false; }
+            }
+            format(out, ")");
+            return true;
+        }
+        if cname == "gpu_cp_async16" && e.list_len == 4 {
+            format(out, "goose_cp_async16(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 1], true, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 2], false, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 3], true, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
+        if cname == "gpu_cp_async16_z" && e.list_len == 5 {
+            format(out, "goose_cp_async16_z(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 1], true, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 2], false, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 3], true, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 4], true, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
+        if cname == "gpu_cp_async_commit" && e.list_len == 0 { format(out, "goose_cp_async_commit()"); return true; }
+        if cname == "gpu_cp_async_wait0" && e.list_len == 0 { format(out, "goose_cp_async_wait0()"); return true; }
+        if cname == "gpu_cp_async_wait1" && e.list_len == 0 { format(out, "goose_cp_async_wait1()"); return true; }
+        if cname == "gpu_ldcs_uvec4" && e.list_len == 2 {
+            format(out, "goose_ldcs_uvec4(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 1], true, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
+        if cname == "gpu_ldcs_vec4" && e.list_len == 2 {
+            format(out, "goose_ldcs_vec4(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 1], true, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
+        if cname == "gpu_stcs_uvec4" && e.list_len == 3 {
+            format(out, "goose_stcs_uvec4(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 1], true, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 2], false, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
+        if cname == "gpu_exp2" && e.list_len == 1 {
+            format(out, "exp2f(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
+        if cname == "gpu_hmul2" && e.list_len == 2 {
+            format(out, "goose_hmul2(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], true, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 1], true, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
+        if cname == "gpu_prmt" && e.list_len == 3 {
+            format(out, "__byte_perm(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], true, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 1], true, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 2], true, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
+        if cname == "gpu_pack_u8x4_f32" && e.list_len == 5 {
+            format(out, "goose_pack_u8x4_f32(");
+            for pi in 0..5 {
+                if pi > 0 { format(out, ", "); }
+                if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + pi], false, uint_vars, out, err) { return false; }
+            }
+            format(out, ")");
+            return true;
+        }
+        if cname == "gpu_sys_store_rel" && e.list_len == 3 {
+            format(out, "goose_sys_store_rel(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 1], true, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 2], true, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
+        if cname == "gpu_sys_load_acq" && e.list_len == 2 {
+            format(out, "goose_sys_load_acq(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 1], true, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
+        if cname == "gpu_sys_wait_eq" && e.list_len == 3 {
+            format(out, "goose_sys_wait_eq(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 1], true, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 2], true, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
+        if cname == "gpu_atomic_add_u32" && e.list_len == 3 {
+            format(out, "goose_atomic_add_u32(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 1], true, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 2], true, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
+        if cname == "gpu_atomic_add_f32" && e.list_len == 3 {
+            format(out, "goose_atomic_add_f32(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 1], true, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 2], false, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
+        if cname == "gpu_red_add_v4_f32" && e.list_len == 6 {
+            format(out, "goose_red_add_v4_f32(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 1], true, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 2], false, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 3], false, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 4], false, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 5], false, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
+        if cname == "gpu_red_add_v2_f32" && e.list_len == 4 {
+            format(out, "goose_red_add_v2_f32(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 1], true, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 2], false, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 3], false, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
+        if cname == "gpu_shfl_xor" && e.list_len == 2 {
+            format(out, "goose_shfl_xor(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 1], true, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
+        if cname == "gpu_shfl_idx" && e.list_len == 2 {
+            format(out, "goose_shfl_idx(");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off], false, uint_vars, out, err) { return false; }
+            format(out, ", ");
+            if !emit_glsl_expr(pool, pool.expr_ids[e.list_off + 1], true, uint_vars, out, err) { return false; }
+            format(out, ")");
+            return true;
+        }
+        if cname == "gpu_pdl_wait" && e.list_len == 0 {
+            format(out, "goose_pdl_wait()");
+            return true;
+        }
+        if cname == "gpu_pdl_trigger" && e.list_len == 0 {
+            format(out, "goose_pdl_trigger()");
             return true;
         }
         if cname == "gpu_hfma2" && e.list_len == 3 {
@@ -634,7 +914,14 @@ recursive fn emit_glsl_block_stmts(
             }
             let vsym = pool.syms[st.list_off];
             let vname = sym_str(pool.arena, vsym);
-            if vname == "_" { continue; }
+            if vname == "_" {
+                if st.a != NO_ID {
+                    emit_indent(out, depth);
+                    if !emit_glsl_expr(pool, st.a, false, uint_vars, out, err) { ok_all = false; break; }
+                    format(out, ";\n");
+                }
+                continue;
+            }
             // Skip top-level hoisted shared arrays inside kernel body
             if is_kernel && depth == 1 && st.ty != NO_ID && pool.types[st.ty].kind == TY_FIXED_ARR {
                 if vname.len > 0 && vname[0] == 's' {
@@ -644,6 +931,25 @@ recursive fn emit_glsl_block_stmts(
                     if eok && elem_ty == "vec4" { vec4_vars.push(vsym); }
                     continue;
                 }
+            }
+            // Private (per-invocation) array `var x: T[N] = [init; N]`: declare it, then fill every element
+            if st.ty != NO_ID && pool.types[st.ty].kind == TY_FIXED_ARR {
+                let arr_t = pool.types[st.ty];
+                let ety, eok = glsl_scalar_type(pool, arr_t.inner);
+                let fill = pool.exprs[if st.a == NO_ID { 0 } else { st.a }];
+                if !eok || st.a == NO_ID || fill.kind != EX_ARRAY_LIT || fill.list_len != 1 || fill.c == NO_ID {
+                    format(err, "emit-gpu: private array needs a scalar element type and a `[value; N]` initializer in ", fname, " at line ", st.line);
+                    ok_all = false;
+                    break;
+                }
+                if ety == "uint" { uint_vars.push(vsym); }
+                if ety == "int" { int_vars.push(vsym); }
+                if ety == "vec4" { vec4_vars.push(vsym); }
+                emit_indent(out, depth);
+                format(out, ety, " ", vname, "[", arr_t.length, "]; for (int i_ = 0; i_ < ", arr_t.length, "; i_++) { ", vname, "[i_] = ");
+                if !emit_glsl_expr(pool, pool.expr_ids[fill.list_off], ety == "uint", uint_vars, out, err) { ok_all = false; break; }
+                format(out, "; }\n");
+                continue;
             }
             var vty: const u8[:] = "float";
             if st.ty != NO_ID {
@@ -1282,13 +1588,14 @@ fn emit_gpu_kernel_shader(
         format(cu_src, "using uint = unsigned int;\n");
         format(cu_src, "using float16_t = __half;\n");
         format(cu_src, "using uvec4 = uint4;\n");
+        format(cu_src, "__device__ static __forceinline__ uvec4 UVec4(uint a, uint b, uint c, uint d) { return make_uint4(a, b, c, d); }\n");
         format(cu_src, "struct vec2 {\n");
         format(cu_src, "    float x, y;\n");
         format(cu_src, "    __device__ __forceinline__ vec2() {}\n");
         format(cu_src, "    __device__ __forceinline__ vec2(float a, float b) : x(a), y(b) {}\n");
         format(cu_src, "    __device__ __forceinline__ vec2(float2 v) : x(v.x), y(v.y) {}\n");
         format(cu_src, "};\n");
-        format(cu_src, "struct vec4 {\n");
+        format(cu_src, "struct __align__(16) vec4 {\n");
         format(cu_src, "    float x, y, z, w;\n");
         format(cu_src, "    __device__ __forceinline__ vec4() {}\n");
         format(cu_src, "    __device__ __forceinline__ explicit vec4(float v) : x(v), y(v), z(v), w(v) {}\n");
@@ -1306,6 +1613,7 @@ fn emit_gpu_kernel_shader(
         format(cu_src, "__device__ static __forceinline__ uint floatBitsToUint(float f) { return __float_as_uint(f); }\n");
         format(cu_src, "__device__ static __forceinline__ vec2 unpackHalf2x16(uint u) { return vec2(__half22float2(*reinterpret_cast<const __half2*>(&u))); }\n");
         format(cu_src, "__device__ static __forceinline__ uint packHalf2x16(vec2 v) { __half2 h = __floats2half2_rn(v.x, v.y); return *reinterpret_cast<const uint*>(&h); }\n");
+        format(cu_src, "__device__ static __forceinline__ uint goose_pack_bf16(float lo, float hi) { uint r; asm(\"cvt.rn.bf16x2.f32 %0, %1, %2;\" : \"=r\"(r) : \"f\"(hi), \"f\"(lo)); return r; }\n");
         format(cu_src, "__device__ static __forceinline__ float inversesqrt(float x) { return rsqrtf(x); }\n");
         format(cu_src, "__device__ static __forceinline__ int dotPacked4x8EXT(int a, int b) { return __dp4a(a, b, 0); }\n");
         let uses_e2m1 = find(body_glsl, "goose_e2m1x2(") >= 0 || find(helpers_glsl, "goose_e2m1x2(") >= 0
@@ -1322,7 +1630,9 @@ fn emit_gpu_kernel_shader(
             format(cu_src, "    asm volatile(\"mma.sync.aligned.kind::mxf4nvf4.block_scale.scale_vec::4X.m16n8k64.row.col.f32.e2m1.e2m1.f32.ue4m3 {%0, %1, %2, %3}, {%4, %5, %6, %7}, {%8, %9}, {%0, %1, %2, %3}, %10, {0, 0}, %11, {0, 0};\" : \"+f\"(d0), \"+f\"(d1), \"+f\"(d2), \"+f\"(d3) : \"r\"(a0), \"r\"(a1), \"r\"(a2), \"r\"(a3), \"r\"(b0), \"r\"(b1), \"r\"(sa), \"r\"(sb));\n");
             format(cu_src, "}\n");
         }
+        // Two FP32 values to E4M3 codes (hi in bits 8-15, lo in bits 0-7), and back to FP16
         format(cu_src, "__device__ static __forceinline__ uint goose_hfma2(uint a, uint b, uint c) { __half2 r = __hfma2(*reinterpret_cast<const __half2*>(&a), *reinterpret_cast<const __half2*>(&b), *reinterpret_cast<const __half2*>(&c)); return *reinterpret_cast<const uint*>(&r); }\n");
+        format(cu_src, "__device__ static __forceinline__ uint goose_hmul2(uint a, uint b) { __half2 r = __hmul2(*reinterpret_cast<const __half2*>(&a), *reinterpret_cast<const __half2*>(&b)); return *reinterpret_cast<const uint*>(&r); }\n");
         format(cu_src, "__device__ static __forceinline__ float goose_h2sum(uint a) { float2 f = __half22float2(*reinterpret_cast<const __half2*>(&a)); return f.x + f.y; }\n");
         format(cu_src, "__device__ static __forceinline__ float subgroupAdd(float x) {\n");
         format(cu_src, "    x += __shfl_xor_sync(0xffffffffu, x, 16);\n");
@@ -1342,7 +1652,71 @@ fn emit_gpu_kernel_shader(
         format(cu_src, "}\n");
         format(cu_src, "__device__ static __forceinline__ void subgroupBarrier() { __syncwarp(); }\n");
         format(cu_src, "__device__ static __forceinline__ void barrier() { __syncthreads(); }\n");
-        format(cu_src, "__device__ static __forceinline__ void memoryBarrierBuffer() { __threadfence(); }\n\n");
+        format(cu_src, "__device__ static __forceinline__ void memoryBarrierBuffer() { __threadfence(); }\n");
+        format(cu_src, "__device__ static __forceinline__ float goose_shfl_xor(float v, uint m) { return __shfl_xor_sync(0xffffffffu, v, (int)m); }\n");
+        format(cu_src, "__device__ static __forceinline__ uint goose_shfl_xor(uint v, uint m) { return __shfl_xor_sync(0xffffffffu, v, (int)m); }\n");
+        format(cu_src, "__device__ static __forceinline__ float goose_shfl_idx(float v, uint l) { return __shfl_sync(0xffffffffu, v, (int)l); }\n");
+        format(cu_src, "__device__ static __forceinline__ uint goose_shfl_idx(uint v, uint l) { return __shfl_sync(0xffffffffu, v, (int)l); }\n");
+        format(cu_src, "__device__ static __forceinline__ void goose_sys_store_rel(uint* p, uint idx, uint val) { asm volatile(\"st.release.sys.global.u32 [%0], %1;\" :: \"l\"(p + idx), \"r\"(val) : \"memory\"); }\n");
+        format(cu_src, "__device__ static __forceinline__ uint goose_sys_load_acq(const uint* p, uint idx) { uint r; asm volatile(\"ld.acquire.sys.global.u32 %0, [%1];\" : \"=r\"(r) : \"l\"(p + idx) : \"memory\"); return r; }\n");
+        format(cu_src, "__device__ static __forceinline__ void goose_sys_wait_eq(const uint* p, uint idx, uint expected) {\n");
+        format(cu_src, "    const uint* addr = p + idx;\n");
+        format(cu_src, "    uint cur = 0u;\n");
+        format(cu_src, "    for (;;) {\n");
+        format(cu_src, "        asm volatile(\"ld.acquire.sys.global.u32 %0, [%1];\" : \"=r\"(cur) : \"l\"(addr) : \"memory\");\n");
+        format(cu_src, "        if (cur == expected) break;\n");
+        format(cu_src, "        asm volatile(\"nanosleep.u32 64;\");\n");
+        format(cu_src, "    }\n");
+        format(cu_src, "}\n");
+        format(cu_src, "__device__ static __forceinline__ uint goose_atomic_add_u32(uint* p, uint idx, uint val) { return atomicAdd(p + idx, val); }\n");
+        format(cu_src, "__device__ static __forceinline__ float goose_atomic_add_f32(float* p, uint idx, float val) { return atomicAdd(p + idx, val); }\n");
+        format(cu_src, "__device__ static __forceinline__ void goose_red_add_v4_f32(float* p, uint idx4, float x, float y, float z, float w) { float4* q = reinterpret_cast<float4*>(p) + idx4; asm volatile(\"red.relaxed.gpu.global.add.v4.f32 [%0], {%1, %2, %3, %4};\" :: \"l\"(q), \"f\"(x), \"f\"(y), \"f\"(z), \"f\"(w)); }\n");
+        format(cu_src, "__device__ static __forceinline__ void goose_red_add_v2_f32(float* p, uint idx2, float x, float y) { float2* q = reinterpret_cast<float2*>(p) + idx2; asm volatile(\"red.relaxed.gpu.global.add.v2.f32 [%0], {%1, %2};\" :: \"l\"(q), \"f\"(x), \"f\"(y)); }\n");
+        format(cu_src, "__device__ static __forceinline__ void goose_mma_i8_16x8x32(int &d0, int &d1, int &d2, int &d3, uint a0, uint a1, uint a2, uint a3, uint b0, uint b1) {\n");
+        format(cu_src, "    asm volatile(\"mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 {%0, %1, %2, %3}, {%4, %5, %6, %7}, {%8, %9}, {%0, %1, %2, %3};\" : \"+r\"(d0), \"+r\"(d1), \"+r\"(d2), \"+r\"(d3) : \"r\"(a0), \"r\"(a1), \"r\"(a2), \"r\"(a3), \"r\"(b0), \"r\"(b1));\n");
+        format(cu_src, "}\n");
+        format(cu_src, "__device__ static __forceinline__ void goose_mma_u8s8_16x8x32(int &d0, int &d1, int &d2, int &d3, uint a0, uint a1, uint a2, uint a3, uint b0, uint b1) {\n");
+        format(cu_src, "    asm volatile(\"mma.sync.aligned.m16n8k32.row.col.s32.u8.s8.s32 {%0, %1, %2, %3}, {%4, %5, %6, %7}, {%8, %9}, {%0, %1, %2, %3};\" : \"+r\"(d0), \"+r\"(d1), \"+r\"(d2), \"+r\"(d3) : \"r\"(a0), \"r\"(a1), \"r\"(a2), \"r\"(a3), \"r\"(b0), \"r\"(b1));\n");
+        format(cu_src, "}\n");
+        format(cu_src, "__device__ static __forceinline__ uint goose_pack_u8x4_f32(float a, float b, float c, float d, float inv) {\n");
+        format(cu_src, "    uint u0 = __float_as_uint(fmaf(a, inv, 12582912.0f)), u1 = __float_as_uint(fmaf(b, inv, 12582912.0f));\n");
+        format(cu_src, "    uint u2 = __float_as_uint(fmaf(c, inv, 12582912.0f)), u3 = __float_as_uint(fmaf(d, inv, 12582912.0f));\n");
+        format(cu_src, "    return __byte_perm(__byte_perm(u0, u1, 0x0040), __byte_perm(u2, u3, 0x0040), 0x5410);\n");
+        format(cu_src, "}\n");
+        format(cu_src, "__device__ static __forceinline__ void goose_mma_f16_16x8x16(float &d0, float &d1, float &d2, float &d3, uint a0, uint a1, uint a2, uint a3, uint b0, uint b1) {\n");
+        format(cu_src, "    asm volatile(\"mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 {%0, %1, %2, %3}, {%4, %5, %6, %7}, {%8, %9}, {%0, %1, %2, %3};\" : \"+f\"(d0), \"+f\"(d1), \"+f\"(d2), \"+f\"(d3) : \"r\"(a0), \"r\"(a1), \"r\"(a2), \"r\"(a3), \"r\"(b0), \"r\"(b1));\n");
+        format(cu_src, "}\n");
+        format(cu_src, "__device__ static __forceinline__ void goose_mma_f16_16x8x16_f16(uint &d0, uint &d1, uint a0, uint a1, uint a2, uint a3, uint b0, uint b1) {\n");
+        format(cu_src, "    asm volatile(\"mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%0, %1}, {%2, %3, %4, %5}, {%6, %7}, {%0, %1};\" : \"+r\"(d0), \"+r\"(d1) : \"r\"(a0), \"r\"(a1), \"r\"(a2), \"r\"(a3), \"r\"(b0), \"r\"(b1));\n");
+        format(cu_src, "}\n");
+        format(cu_src, "__device__ static __forceinline__ void goose_ldmatrix_x4(uint &r0, uint &r1, uint &r2, uint &r3, const uint* p, uint idx) {\n");
+        format(cu_src, "    uint addr = static_cast<uint>(__cvta_generic_to_shared(p + idx));\n");
+        format(cu_src, "    asm volatile(\"ldmatrix.sync.aligned.x4.m8n8.shared.b16 {%0, %1, %2, %3}, [%4];\" : \"=r\"(r0), \"=r\"(r1), \"=r\"(r2), \"=r\"(r3) : \"r\"(addr));\n");
+        format(cu_src, "}\n");
+        format(cu_src, "__device__ static __forceinline__ void goose_ldmatrix_x2(uint &r0, uint &r1, const uint* p, uint idx) {\n");
+        format(cu_src, "    uint addr = static_cast<uint>(__cvta_generic_to_shared(p + idx));\n");
+        format(cu_src, "    asm volatile(\"ldmatrix.sync.aligned.x2.m8n8.shared.b16 {%0, %1}, [%2];\" : \"=r\"(r0), \"=r\"(r1) : \"r\"(addr));\n");
+        format(cu_src, "}\n");
+        format(cu_src, "template<typename T> __device__ static __forceinline__ void goose_cp_async16(uint* dst, uint dst_idx, const T* src, uint src_idx) {\n");
+        format(cu_src, "    uint addr = static_cast<uint>(__cvta_generic_to_shared(dst + dst_idx));\n");
+        format(cu_src, "    asm volatile(\"cp.async.cg.shared.global [%0], [%1], 16;\" :: \"r\"(addr), \"l\"(src + static_cast<size_t>(src_idx)));\n");
+        format(cu_src, "}\n");
+        format(cu_src, "template<typename T> __device__ static __forceinline__ void goose_cp_async16_z(uint* dst, uint dst_idx, const T* src, uint src_idx, uint src_bytes) {\n");
+        format(cu_src, "    uint addr = static_cast<uint>(__cvta_generic_to_shared(dst + dst_idx));\n");
+        format(cu_src, "    asm volatile(\"cp.async.cg.shared.global [%0], [%1], 16, %2;\" :: \"r\"(addr), \"l\"(src + static_cast<size_t>(src_idx)), \"r\"(src_bytes));\n");
+        format(cu_src, "}\n");
+        format(cu_src, "__device__ static __forceinline__ void goose_cp_async_commit() { asm volatile(\"cp.async.commit_group;\"); }\n");
+        format(cu_src, "__device__ static __forceinline__ void goose_cp_async_wait0() { asm volatile(\"cp.async.wait_group 0;\"); }\n");
+        format(cu_src, "__device__ static __forceinline__ void goose_cp_async_wait1() { asm volatile(\"cp.async.wait_group 1;\"); }\n");
+        format(cu_src, "__device__ static __forceinline__ uvec4 goose_ldcs_uvec4(const uvec4* p, uint idx) { return __ldcs(p + static_cast<size_t>(idx)); }\n");
+        format(cu_src, "__device__ static __forceinline__ vec4 goose_ldcs_vec4(const vec4* p, uint idx) { return vec4(__ldcs(reinterpret_cast<const float4*>(p + static_cast<size_t>(idx)))); }\n");
+        format(cu_src, "__device__ static __forceinline__ void goose_stcs_uvec4(uvec4* p, uint idx, uvec4 v) { __stcs(p + static_cast<size_t>(idx), v); }\n");
+        let uses_pdl = find(body_glsl, "goose_pdl_") >= 0 || find(helpers_glsl, "goose_pdl_") >= 0;
+        if uses_pdl {
+            format(cu_src, "__device__ static __forceinline__ void goose_pdl_wait() { asm volatile(\"griddepcontrol.wait;\"); }\n");
+            format(cu_src, "__device__ static __forceinline__ void goose_pdl_trigger() { asm volatile(\"griddepcontrol.launch_dependents;\"); }\n");
+        }
+        format(cu_src, "\n");
         if helpers_glsl.len > 0 {
             emit_cuda_helpers(helpers_glsl, cu_src);
             format(cu_src, "\n");
@@ -1389,7 +1763,7 @@ fn emit_gpu_kernel_shader(
             format(err, "compile-gpu: failed writing ", tmp_cu);
             return false;
         }
-        let cu_arch = if uses_e2m1 { "sm_120a" } else { "sm_89" };
+        let cu_arch = if uses_e2m1 { "sm_120a" } else if uses_pdl { "sm_90" } else { "sm_89" };
         var cmd: u8[>..] = [];
         format(cmd, "NVCC=$(command -v nvcc || echo /opt/cuda/bin/nvcc); $NVCC --ptx -arch=", cu_arch, " -O3 --use_fast_math ", tmp_cu, " -o ", tmp_ptx, " 2>&1");
         var cmd_out: u8[>..] = [];

@@ -37,7 +37,7 @@ Compile a `.goose` kernel file to Vulkan 1.4 SPIR-V (`GSHD` shader bundle) or na
 ./bin/goose-antt compile-gpu --target metal path/to/kernels.goose path/to/shaders.goose path/to/verified_core
 ```
 
-`compile-gpu` runs `gpu-check` on every kernel before emitting shader code and aborts on any barrier-uniformity, shared-memory budget, static-bounds, or data-race violation. Dispatch the compiled shaders at runtime with [da-z/goose-gpu](https://github.com/da-z/goose-gpu) (`import vk_compute from "da-z/goose-gpu@v0.2.0";`).
+`compile-gpu` runs `gpu-check` on every kernel before emitting shader code and aborts on any barrier-uniformity, shared-memory budget, static-bounds, or data-race violation. Dispatch the compiled shaders at runtime with [da-z/goose-gpu](https://github.com/da-z/goose-gpu) (`import vk_compute from "da-z/goose-gpu@v0.3.0";`).
 
 ### Run regression tests
 
